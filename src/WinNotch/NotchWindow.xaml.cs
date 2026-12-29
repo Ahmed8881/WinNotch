@@ -20,12 +20,14 @@ public partial class NotchWindow : Window
     private readonly ActivityList _activities = new();
     private readonly DispatcherTimer _timer = new();
     private readonly ITool[] _tools;
+    private readonly ClipboardTool _clipboard;
     private IntPtr _handle;
 
     public NotchWindow()
     {
         InitializeComponent();
-        _tools = [new HomeTool(), new TimerTool(_activities)];
+        _clipboard = new ClipboardTool(_activities);
+        _tools = [new HomeTool(), new TimerTool(_activities), _clipboard];
         foreach (var tool in _tools)
         {
             var tab = new Button { Content = tool.Icon, FontFamily = new FontFamily("Segoe MDL2 Assets"), ToolTip = tool.Name };
@@ -42,6 +44,8 @@ public partial class NotchWindow : Window
         base.OnSourceInitialized(e);
         _handle = new WindowInteropHelper(this).Handle;
         Native.MakeOverlay(_handle);
+        HwndSource.FromHwnd(_handle).AddHook(OnMessage);
+        Native.AddClipboardFormatListener(_handle);
         Place();
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         Tick();
@@ -51,8 +55,18 @@ public partial class NotchWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _timer.Stop();
+        Native.RemoveClipboardFormatListener(_handle);
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         base.OnClosed(e);
+    }
+
+    private IntPtr OnMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message == Native.WM_CLIPBOARDUPDATE)
+        {
+            _clipboard.OnClipboardChanged();
+        }
+        return IntPtr.Zero;
     }
 
     private void OnDisplayChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(Place);
