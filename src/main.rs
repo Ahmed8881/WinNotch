@@ -16,6 +16,7 @@ mod eyes;
 mod glass;
 mod lang;
 mod led;
+mod levels;
 mod links;
 mod lyrics;
 mod media;
@@ -225,6 +226,9 @@ struct App {
     autostart: bool,
     signals: Receiver<Signal>,
     battery: Option<Battery>,
+    /// From 0 to 1, and whether it is muted.
+    volume: Option<(f32, bool)>,
+    brightness: Option<f32>,
     screen_on: bool,
     shown: Option<Frame>,
     front_hook: HWINEVENTHOOK,
@@ -316,6 +320,8 @@ impl App {
             autostart: autostart::is_on(),
             signals: signals::start(notifier(window, WM_SIGNAL)),
             battery: Battery::read(),
+            volume: levels::volume(),
+            brightness: None,
             screen_on: true,
             shown: None,
             front_hook: HWINEVENTHOOK::default(),
@@ -462,9 +468,10 @@ impl App {
         let (line, next_line) = playing.map_or((None, None), |track| self.lyrics.at(now as i64 - track.started));
         let line = line.map(str::to_owned);
         if let Some(track) = playing {
-            let text = line.clone().unwrap_or_else(|| track.title.clone());
+            let song =
+                line.clone().map_or_else(|| (track.title.clone(), track.artist.clone()), |line| (line, String::new()));
             if self.settings.music {
-                self.show("media", icon::MEDIA, &text, Priority::Media, None);
+                self.show_song(song);
             }
         }
         let current = self.activities.current(now);
@@ -476,27 +483,34 @@ impl App {
         // Time and battery make room for the eyes, unless both are wanted.
         let face = (self.settings.eyes || self.settings.pet) && !hello;
         let facts = current.is_none() && (!face || self.settings.beside);
-        let (id, icon, text, level) = match current {
-            Some(activity) => (activity.id, activity.icon, activity.text.clone(), activity.level),
-            None if !facts => ("", "", String::new(), None),
+        // Messages take the place of the eyes. The open panel always has them.
+        let face = face && (current.is_none() || self.notch.openness(now) > 0.5);
+        let (id, icon, text, detail, level) = match current {
+            Some(activity) => {
+                (activity.id, activity.icon, activity.text.clone(), activity.detail.clone(), activity.level)
+            }
+            None if !facts => ("", "", String::new(), String::new(), None),
             None => {
                 let date = self.settings.show_date.then(system::short_date);
                 let parts = [self.settings.show_time.then(|| time.clone()), date];
-                ("", "", parts.into_iter().flatten().collect::<Vec<_>>().join("   "), None)
+                ("", "", parts.into_iter().flatten().collect::<Vec<_>>().join("   "), String::new(), None)
             }
         };
+        let art = self.track.as_ref().filter(|_| id == "media").and_then(|track| track.cover.clone());
         let battery = self.battery.filter(|_| facts && self.settings.show_battery);
         let width = if small {
             render::SMALL.0
         } else if text.is_empty() && battery.is_none() {
             render::EYES_ONLY
+        } else if !facts {
+            let glyph = !icon.is_empty() || art.is_some();
+            self.renderer.message_width(glyph, &text, &detail, level.is_some())
         } else {
             // Room for longer texts, up to a point.
             // Chinese, Japanese and Korean characters take about two places.
             let long = text.chars().map(|c| if c >= '\u{2E80}' { 2.0 } else { 1.0 }).sum::<f32>();
             let extra = (long - 11.0).max(0.0) * 8.0;
             let width = match self.settings.width {
-                _ if !facts => render::RESTING.0.max(62.0 + long * 7.4),
                 settings::Width::Compact => render::RESTING.0 + extra,
                 settings::Width::Wide => 260.0 + extra,
                 settings::Width::Narrow => 148.0 + (long - 8.0).max(0.0) * 7.5,
@@ -566,6 +580,8 @@ impl App {
                 }),
                 track: self.track.as_ref(),
                 lyrics: self.settings.lyrics.then(|| line.as_deref().unwrap_or("...")),
+                volume: self.volume,
+                brightness: self.brightness,
                 countdown: &self.countdown.text(now),
                 focus: self.focus.is_some(),
                 stopwatch: self.stopwatch.text(now).as_deref(),
@@ -660,7 +676,9 @@ impl App {
             slide: ((1.0 - there) * 36.0 * way, there),
             icon,
             text,
+            detail,
             level,
+            art,
             items,
             hover,
             focus: self.keys.filter(|_| openness == 1.0),
@@ -765,36 +783,59 @@ impl App {
 
     fn show(&mut self, id: &'static str, icon: &'static str, text: &str, priority: Priority, lasts: Option<Duration>) {
         let expires = lasts.map(|time| system::now() + time.as_millis() as u64);
-        // These three show the user's own words.
-        let text = if matches!(id, "media" | "calendar" | "message") { text } else { lang::tr(text) };
-        self.activities.show(Activity { id, icon, text: text.into(), level: None, priority, expires });
+        // These two show the user's own words.
+        let text = if matches!(id, "calendar" | "message") { text } else { lang::tr(text) };
+        self.activities.show(Activity {
+            id,
+            icon,
+            text: text.into(),
+            detail: String::new(),
+            level: None,
+            priority,
+            expires,
+        });
     }
 
-    fn alert(&mut self, alert: Alert, icon: &'static str, text: &str, level: Option<f32>, lasts: Duration) {
+    /// The title and the artist, or a line of the lyrics and nothing.
+    fn show_song(&mut self, (text, artist): (String, String)) {
+        let detail = if artist.is_empty() { artist } else { format!("· {artist}") };
+        let (id, icon, priority) = ("media", icon::MEDIA, Priority::Media);
+        self.activities.show(Activity { id, icon, text, detail, level: None, priority, expires: None });
+    }
+
+    fn alert(
+        &mut self,
+        alert: Alert,
+        icon: &'static str,
+        text: &str,
+        detail: &str,
+        level: Option<f32>,
+        lasts: Duration,
+    ) {
         if self.settings.shows(alert) {
             let priority = if lasts == ALERT { Priority::Alert } else { Priority::Notice };
             let expires = Some(system::now() + lasts.as_millis() as u64);
-            // Copied text is the user's own.
-            let text = if alert == Alert::Copied { text } else { lang::tr(text) };
-            self.activities.show(Activity { id: alert.id(), icon, text: text.into(), level, priority, expires });
+            let (text, detail) = (lang::tr(text).into(), detail.into());
+            self.activities.show(Activity { id: alert.id(), icon, text, detail, level, priority, expires });
         }
     }
 
     fn signalled(&mut self) {
         while let Ok(signal) = self.signals.try_recv() {
             match signal {
-                Signal::Volume { muted: true, .. } => {
-                    self.alert(Alert::Volume, icon::MUTED, "Muted", None, NOTICE);
+                Signal::Volume { level, muted } => {
+                    // Windows also reports changes that change nothing.
+                    if self.volume.replace((level, muted)) != Some((level, muted)) {
+                        let percent = if muted { String::new() } else { format!("{:.0}%", level * 100.0) };
+                        let (icon, text) = if muted { (icon::SILENT, "Muted") } else { (icon::SOUND, "Volume") };
+                        self.alert(Alert::Volume, icon, text, &percent, Some(level), NOTICE);
+                    }
                 }
-                Signal::Volume { level, .. } => {
-                    let text = format!("{:.0}%", level * 100.0);
-                    self.alert(Alert::Volume, icon::VOLUME, &text, Some(level), NOTICE);
-                }
-                Signal::Online(true) => self.alert(Alert::Network, icon::ONLINE, "Online", None, NOTICE),
-                Signal::Online(false) => self.alert(Alert::Network, icon::OFFLINE, "Offline", None, NOTICE),
+                Signal::Online(true) => self.alert(Alert::Network, icon::ONLINE, "Online", "", None, NOTICE),
+                Signal::Online(false) => self.alert(Alert::Network, icon::OFFLINE, "Offline", "", None, NOTICE),
                 Signal::Device { name, connected } => {
-                    let text = if connected { name } else { format!("{name} off") };
-                    self.alert(Alert::Bluetooth, icon::BLUETOOTH, &text, None, DEVICE);
+                    let detail = lang::tr(if connected { "Connected" } else { "Disconnected" });
+                    self.alert(Alert::Bluetooth, icon::BLUETOOTH, &name, detail, None, DEVICE);
                 }
             }
         }
@@ -806,12 +847,11 @@ impl App {
         let (Some(before), Some(battery)) = (before, self.battery) else { return };
         let Some(change) = battery.change_from(before) else { return };
         let percent = format!("{}%", battery.percent);
-        let level = Some(f32::from(battery.percent) / 100.0);
         match change {
-            Change::PluggedIn => self.alert(Alert::Battery, icon::CHARGING, &percent, level, DEVICE),
-            Change::Unplugged => self.alert(Alert::Battery, icon::BATTERY, &percent, level, DEVICE),
-            Change::Full => self.alert(Alert::Battery, icon::CHARGING, "Charged", None, DEVICE),
-            Change::Low => self.alert(Alert::Battery, icon::LOW, &format!("Low, {percent}"), None, ALERT),
+            Change::PluggedIn => self.alert(Alert::Battery, icon::CHARGING, "Charging", &percent, None, DEVICE),
+            Change::Unplugged => self.alert(Alert::Battery, icon::BATTERY, "On battery", &percent, None, DEVICE),
+            Change::Full => self.alert(Alert::Battery, icon::CHARGING, "Charged", &percent, None, DEVICE),
+            Change::Low => self.alert(Alert::Battery, icon::LOW, "Low battery", &percent, None, ALERT),
         }
         self.wake();
     }
@@ -849,6 +889,7 @@ impl App {
                     Tab::Shelf => self.shelf.refresh(),
                     Tab::Usage => self.count_usage(),
                     Tab::Visitors | Tab::Revenue => self.ask_business(),
+                    Tab::Media => (self.volume, self.brightness) = (levels::volume(), levels::brightness()),
                     Tab::ScreenTime => self.count_screen_time(),
                     Tab::Weather => self.download(|app| app.weather.refresh(system::now())),
                     _ => {}
@@ -963,6 +1004,13 @@ impl App {
             Action::StopSounds => self.sounds.stop(),
             Action::ShowMessage => self.show_message(),
             Action::Media(command) => self.media.send(command),
+            // Already done when the button went down.
+            Action::Volume | Action::Brightness => {}
+            Action::Mute => {
+                if let Some((level, muted)) = self.volume {
+                    self.set_volume(level, !muted);
+                }
+            }
             Action::ClearClipboard => {
                 self.clips.clear();
                 self.scroll = 0;
@@ -989,6 +1037,66 @@ impl App {
             }
         }
         self.wake();
+    }
+
+    fn set_volume(&mut self, level: f32, muted: bool) {
+        let level = level.clamp(0.0, 1.0);
+        self.volume = Some((level, muted));
+        levels::set_volume(level, muted);
+        self.wake();
+    }
+
+    fn set_brightness(&mut self, level: f32) {
+        let level = level.clamp(0.01, 1.0);
+        self.brightness = Some(level);
+        levels::set_brightness(level);
+        self.wake();
+    }
+
+    /// Windows reports it after every change, and once at the start.
+    fn brightness_changed(&mut self, percent: u32) {
+        let level = percent.min(100) as f32 / 100.0;
+        let before = self.brightness.replace(level);
+        // Screens that follow the light in the room change a little all the time.
+        if before.is_some_and(|before| (before - level).abs() > 0.02) {
+            let text = format!("{percent}%");
+            self.alert(Alert::Brightness, icon::LIGHT, "Brightness", &text, Some(level), NOTICE);
+        }
+        self.wake();
+    }
+
+    /// The slider at this place, and the level there.
+    fn slider(&self, from: (f32, f32), x: f32) -> Option<(Action, f32)> {
+        let frame = self.shown.as_ref().filter(|frame| frame.openness == 1.0)?;
+        let item = &frame.items[panel::hit(&frame.items, from)?];
+        let action = item.action.filter(|action| matches!(action, Action::Volume | Action::Brightness))?;
+        Some((action, panel::level_at(item.area, x)))
+    }
+
+    fn set_level(&mut self, action: Action, level: f32) {
+        match action {
+            Action::Volume => self.set_volume(level, false),
+            _ => self.set_brightness(level),
+        }
+    }
+
+    /// Follows the pointer while the button is down. Whether there is a slider where it went down.
+    fn slide(&mut self, x: f32) -> bool {
+        let Some((action, level)) = self.pressed.and_then(|from| self.slider(from, x)) else { return false };
+        self.set_level(action, level);
+        true
+    }
+
+    /// Changes the volume or brightness by a small step.
+    fn nudge(&mut self, action: Action, up: bool) {
+        let step = if up { 0.05 } else { -0.05 };
+        let level = match action {
+            Action::Volume => self.volume.map(|(level, _)| level),
+            _ => self.brightness,
+        };
+        if let Some(level) = level {
+            self.set_level(action, level + step);
+        }
     }
 
     fn dropped(&mut self, files: Vec<PathBuf>) {
@@ -1019,6 +1127,10 @@ impl App {
     }
 
     fn wheel(&mut self, up: bool) {
+        if self.tab == Tab::Media {
+            let action = self.slider(self.pointer, 0.0).map_or(Action::Volume, |(action, _)| action);
+            return self.nudge(action, up);
+        }
         let last = match self.tab {
             Tab::Clipboard => self.clips.items().len().saturating_sub(panel::ROWS),
             Tab::Notes if !self.notes.is_open() => self.notes.len().saturating_sub(panel::ROWS),
@@ -1033,18 +1145,21 @@ impl App {
 
     fn clipboard_changed(&mut self) {
         if let Some(text) = clipboard::read(self.window).filter(|text| !text.trim().is_empty()) {
-            let shown =
-                if self.settings.show_copied { panel::first_line(&text) } else { lang::tr("Copied").to_owned() };
+            let link = text.trim().starts_with("http") && !text.trim().contains(char::is_whitespace);
+            let shown = match self.settings.show_copied {
+                true => panel::first_line(&text),
+                false => lang::tr(if link { "Link" } else { "Text" }).into(),
+            };
             if self.settings.forget != Forget::Off {
                 self.clips.add(text);
                 self.copied_at = system::now();
             }
             self.scroll = 0;
-            self.alert(Alert::Copied, icon::COPY, &shown, None, DEVICE);
+            self.alert(Alert::Copied, icon::COPY, "Copied", &format!("· {shown}"), None, DEVICE);
             self.wake();
-        } else if let Some(screenshot) = clipboard::picture() {
-            let text = if screenshot { "Screenshot taken" } else { "Picture copied" };
-            self.alert(Alert::Screenshot, icon::CAMERA, text, None, DEVICE);
+        } else if clipboard::picture() {
+            let detail = format!("· {}", lang::tr("Image"));
+            self.alert(Alert::Screenshot, icon::COPY, "Copied", &detail, None, DEVICE);
             self.wake();
         }
     }
@@ -1052,8 +1167,9 @@ impl App {
     fn media_changed(&mut self) {
         let Some(track) = self.media.latest() else { return };
         self.track = track;
-        match self.track.as_ref().filter(|track| track.playing).map(|track| track.title.clone()) {
-            Some(title) if self.settings.music => self.show("media", icon::MEDIA, &title, Priority::Media, None),
+        match self.track.as_ref().filter(|track| track.playing).map(|track| (track.title.clone(), track.artist.clone()))
+        {
+            Some(song) if self.settings.music => self.show_song(song),
             _ => self.activities.clear("media"),
         }
         self.follow_lyrics();
@@ -1322,6 +1438,11 @@ impl App {
 
     fn key(&mut self, key: VIRTUAL_KEY) {
         if self.keys.is_some() && (!self.typing || key == VK_TAB) {
+            let items = self.shown.as_ref().map(|frame| &frame.items);
+            let action = items.zip(self.keys).and_then(|(items, index)| items.get(index)?.action);
+            if let (Some(action @ (Action::Volume | Action::Brightness)), VK_LEFT | VK_RIGHT) = (action, key) {
+                return self.nudge(action, key == VK_RIGHT);
+            }
             if matches!(key, VK_TAB | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {
                 self.move_keys(key);
             }
@@ -1749,7 +1870,7 @@ fn show_menu(window: HWND) {
         let Ok(menu) = CreatePopupMenu() else { return };
         let checked = if eyes { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN, w!("Open the notch\tWin+Alt+N"));
-        let _ = AppendMenuW(menu, MF_STRING | checked, MENU_EYES, w!("Robotic eyes"));
+        let _ = AppendMenuW(menu, MF_STRING | checked, MENU_EYES, w!("Eyes"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("All settings"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit WinNotch"));
@@ -1802,14 +1923,19 @@ extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam
                 if wparam.0 as u32 & MK_LBUTTON.0 == 0 {
                     app.pressed = None;
                 }
-                file = app.dragged(app.point(lparam));
+                if !app.slide(app.point(lparam).0) {
+                    file = app.dragged(app.point(lparam));
+                }
             });
             // Runs its own message loop until the file is let go.
             if let Some(file) = file {
                 let _ = shelf::drag(window, &file);
             }
         }
-        WM_LBUTTONDOWN => with_app(|app| app.pressed = Some(app.point(lparam))),
+        WM_LBUTTONDOWN => with_app(|app| {
+            app.pressed = Some(app.point(lparam));
+            app.slide(app.point(lparam).0);
+        }),
         WM_LBUTTONUP => with_app(|app| {
             app.pressed = None;
             app.click(app.point(lparam));
@@ -1874,6 +2000,9 @@ fn power_broadcast(wparam: WPARAM, lparam: LPARAM) {
         if setting.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
             with_app(|app| app.screen_changed(setting.Data[0] != 0));
         }
+        if setting.PowerSetting == GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS {
+            with_app(|app| app.brightness_changed(setting.Data[0].into()));
+        }
     }
 }
 
@@ -1932,6 +2061,12 @@ fn run(after: bool) -> Result<()> {
         let _ = tray::add(window, WM_TRAY);
         let _ =
             RegisterPowerSettingNotification(window.into(), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        // The brightness keys are handled by the laptop, so this is how to hear about them.
+        let _ = RegisterPowerSettingNotification(
+            window.into(),
+            &GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS,
+            DEVICE_NOTIFY_WINDOW_HANDLE,
+        );
         // Another app may own the shortcut; the tray icon still works.
         with_app(|app| set_keys(window, app.settings.keys));
         SetWinEventHook(

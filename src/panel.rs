@@ -53,7 +53,7 @@ const TABS: [(Tab, &str); 6] = [
     (Tab::Home, "\u{E80F}"),
     (Tab::Media, icon::MEDIA),
     (Tab::Timer, icon::TIMER),
-    (Tab::Clipboard, icon::COPY),
+    (Tab::Clipboard, icon::CLIPBOARD),
     (Tab::Tools, "\u{E71D}"),
     (Tab::Settings, "\u{E713}"),
 ];
@@ -82,7 +82,15 @@ pub const TOOLS: &[(Tab, &str, &str, &str)] = &[
 pub mod icon {
     pub const MEDIA: &str = "\u{E8D6}";
     pub const TIMER: &str = "\u{E916}";
-    pub const COPY: &str = "\u{E8C8}";
+    // In colour, for short messages.
+    pub const COPY: &str = "\u{1F4CB}";
+    pub const SOUND: &str = "\u{1F50A}";
+    pub const SILENT: &str = "\u{1F507}";
+    pub const LIGHT: &str = "\u{1F506}";
+    pub const CHARGING: &str = "\u{1F50B}";
+    pub const CLIPBOARD: &str = "\u{E8C8}";
+    pub const LYRICS: &str = "\u{E90B}";
+    pub const BRIGHTNESS: &str = "\u{E706}";
     pub const PREVIOUS: &str = "\u{E892}";
     pub const PLAY: &str = "\u{E768}";
     pub const PAUSE: &str = "\u{E769}";
@@ -100,11 +108,9 @@ pub mod icon {
     pub const VOLUME: &str = "\u{E767}";
     pub const MUTED: &str = "\u{E74F}";
     pub const BATTERY: &str = "\u{E83F}";
-    pub const CHARGING: &str = "\u{E83E}";
     pub const LOW: &str = "\u{E851}";
     pub const ONLINE: &str = "\u{E774}";
     pub const OFFLINE: &str = "\u{F384}";
-    pub const CAMERA: &str = "\u{E722}";
     pub const HELLO: &str = "\u{E76E}";
     pub const BLUETOOTH: &str = "\u{E702}";
 }
@@ -132,6 +138,10 @@ pub enum Action {
     PinCopy(usize),
     ClearClipboard,
     Media(Command),
+    /// Sliders: where they were touched is the new level.
+    Volume,
+    Brightness,
+    Mute,
     Change(Setting),
     AllSettings,
     /// In the settings window.
@@ -272,6 +282,8 @@ pub enum Look {
     Meter(f32),
     /// The same, standing up.
     Column(f32),
+    /// A line with a knob, from 0 to 1.
+    Slider(f32),
     /// Text being edited, with the caret before this unit while typing.
     Field {
         lines: bool,
@@ -302,6 +314,9 @@ pub struct View<'a> {
     pub track: Option<&'a Track>,
     /// The line being sung, when lyrics are on.
     pub lyrics: Option<&'a str>,
+    /// From 0 to 1, and whether it is muted.
+    pub volume: Option<(f32, bool)>,
+    pub brightness: Option<f32>,
     pub countdown: &'a str,
     pub focus: bool,
     pub stopwatch: Option<&'a str>,
@@ -336,32 +351,49 @@ pub fn items(view: &View) -> Vec<Item> {
             }
             list.push(label(top + 48.0, 26.0, Look::Muted, view.date));
         }
-        Tab::Media => match view.track {
-            None => list.push(label(110.0, 40.0, Look::Muted, "Nothing playing")),
-            Some(track) => {
-                // Next to the cover, when there is one.
-                let left = if track.cover.is_some() { COVER.2 + 12.0 } else { 0.0 };
-                let beside = |top: f32, height: f32, look, text| {
-                    let area = (left, top, WIDTH - left.min(16.0), top + height);
-                    Item { area, look, text, action: None }
-                };
-                let (title, artist) = if left > 0.0 { (Look::Label, Look::Under) } else { (Look::Body, Look::Muted) };
-                list.push(beside(54.0, 28.0, title, track.title.clone()));
-                list.push(beside(80.0, 24.0, artist, track.artist.clone()));
-                let toggle = if track.playing { icon::PAUSE } else { icon::PLAY };
-                let buttons =
-                    [(icon::PREVIOUS, Command::Previous), (toggle, Command::PlayPause), (icon::NEXT, Command::Next)];
-                for (area, (icon, command)) in row(3, 48.0, 144.0, 38.0).zip(buttons) {
-                    list.push(button(area, Look::Icon, icon, Action::Media(command)));
+        Tab::Media => {
+            match view.track {
+                None => list.push(label(72.0, 40.0, Look::Muted, "Nothing playing")),
+                Some(track) => {
+                    // Next to the cover, when there is one.
+                    let left = if track.cover.is_some() { COVER.2 + 4.0 } else { 8.0 };
+                    let beside = |top: f32, height: f32, look, text: &str| {
+                        let area = (left + 8.0, top, WIDTH - 62.0, top + height);
+                        Item { area, look, text: text.into(), action: None }
+                    };
+                    list.push(beside(54.0, 26.0, Look::Label, &track.title));
+                    list.push(beside(78.0, 24.0, Look::Under, view.lyrics.unwrap_or(&track.artist)));
+                    let look = if view.lyrics.is_some() { Look::IconOn } else { Look::Icon };
+                    list.push(button((WIDTH - 52.0, 60.0, WIDTH - 16.0, 94.0), look, icon::LYRICS, Action::Lyrics));
+                    let toggle = if track.playing { icon::PAUSE } else { icon::PLAY };
+                    let buttons = [
+                        (icon::PREVIOUS, Command::Previous),
+                        (toggle, Command::PlayPause),
+                        (icon::NEXT, Command::Next),
+                    ];
+                    for (area, (icon, command)) in row(3, 48.0, 114.0, 34.0).zip(buttons) {
+                        list.push(button(area, Look::Icon, icon, Action::Media(command)));
+                    }
                 }
-                if let Some(line) = view.lyrics {
-                    list.push(label(108.0, 28.0, Look::Body, line));
-                }
-                let lyrics =
-                    if view.lyrics.is_some() { "Lyrics from lrclib.net: on" } else { "Lyrics from lrclib.net: off" };
-                list.push(button((110.0, 194.0, WIDTH - 110.0, 226.0), Look::Button, lyrics, Action::Lyrics));
             }
-        },
+            let mut slider = |top: f32, level: f32, action| {
+                list.push(button((60.0, top, WIDTH - 72.0, top + 30.0), Look::Slider(level), "", action));
+                let area = (WIDTH - 72.0, top, WIDTH - 8.0, top + 30.0);
+                list.push(Item { area, look: Look::Value, text: format!("{:.0}%", level * 100.0), action: None });
+            };
+            if let Some((level, muted)) = view.volume {
+                slider(160.0, if muted { 0.0 } else { level }, Action::Volume);
+            }
+            if let Some(level) = view.brightness {
+                slider(196.0, level, Action::Brightness);
+                let area = (16.0, 196.0, 52.0, 226.0);
+                list.push(Item { area, look: Look::Glyph, text: icon::BRIGHTNESS.into(), action: None });
+            }
+            if let Some((_, muted)) = view.volume {
+                let (look, icon) = if muted { (Look::IconOn, icon::MUTED) } else { (Look::Icon, icon::VOLUME) };
+                list.push(button((16.0, 160.0, 52.0, 190.0), look, icon, Action::Mute));
+            }
+        }
         Tab::Timer => {
             list.push(label(72.0, 60.0, Look::Heading, view.stopwatch.unwrap_or(view.countdown)));
             for (area, minutes) in row(5, 70.0, 152.0, 34.0).zip([1, 5, 10, 25]) {
@@ -462,6 +494,19 @@ pub fn row_area(row: usize) -> Area {
     (16.0, top, WIDTH - 16.0, top + 32.0)
 }
 
+/// The knob stays inside the slider, so it does not reach the ends.
+const KNOB: f32 = 7.0;
+
+/// Where the knob is on a slider.
+pub fn knob((left, _, right, _): Area, level: f32) -> f32 {
+    left + KNOB + (right - left - 2.0 * KNOB) * level.clamp(0.0, 1.0)
+}
+
+/// The level at this place on a slider.
+pub fn level_at((left, _, right, _): Area, x: f32) -> f32 {
+    ((x - left - KNOB) / (right - left - 2.0 * KNOB)).clamp(0.0, 1.0)
+}
+
 /// Index of the clickable item at this point.
 pub fn hit(items: &[Item], (x, y): (f32, f32)) -> Option<usize> {
     items.iter().position(|item| {
@@ -508,6 +553,10 @@ pub fn spoken(item: &Item) -> &str {
         Some(Action::Open(Tab::Tools)) => "Tools",
         Some(Action::Open(Tab::Settings)) => "Settings",
         Some(Action::PinCopy(_)) => "Pin",
+        Some(Action::Volume) => "Volume",
+        Some(Action::Brightness) => "Brightness",
+        Some(Action::Mute) => "Mute",
+        Some(Action::Lyrics) => "Lyrics",
         Some(Action::Media(Command::Previous)) => "Previous",
         Some(Action::Media(Command::PlayPause)) => "Play or pause",
         Some(Action::Media(Command::Next)) => "Next",
@@ -546,6 +595,8 @@ mod tests {
             dial: None,
             track,
             lyrics: Some("la"),
+            volume: Some((0.5, false)),
+            brightness: Some(0.5),
             countdown: "0:00",
             focus: false,
             stopwatch: None,
@@ -601,6 +652,15 @@ mod tests {
         assert_eq!(next_item(&items, named("Calendar"), VK_DOWN, false), named("Screen time"));
         assert_eq!(next_item(&items, named("Screen time"), VK_UP, false), named("Calendar"));
         assert_eq!(next_item(&items, named("Sales"), VK_DOWN, false), None);
+    }
+
+    #[test]
+    fn a_slider_takes_the_level_where_it_is_touched() {
+        let area = (60.0, 0.0, 388.0, 30.0);
+        for level in [0.0, 0.3, 1.0] {
+            assert!((level_at(area, knob(area, level)) - level).abs() < 0.001);
+        }
+        assert_eq!((level_at(area, 0.0), level_at(area, 999.0)), (0.0, 1.0));
     }
 
     #[test]
