@@ -14,6 +14,8 @@ pub struct Activity {
     pub id: &'static str,
     pub icon: &'static str,
     pub text: String,
+    /// Shown as a bar, from 0 to 1.
+    pub level: Option<f32>,
     pub priority: Priority,
     pub expires: Option<u64>,
 }
@@ -48,7 +50,7 @@ mod tests {
     use super::*;
 
     fn activity(id: &'static str, priority: Priority, expires: Option<u64>) -> Activity {
-        Activity { id, icon: "", text: id.into(), priority, expires }
+        Activity { id, icon: "", text: id.into(), level: None, priority, expires }
     }
 
     #[test]
