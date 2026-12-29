@@ -7,7 +7,7 @@ use crate::{
     media::{Command, Track},
     notes,
     settings::Alert,
-    shelf, units,
+    shelf, units, weather,
 };
 
 /// Left, top, right, bottom, at 100% scale.
@@ -37,6 +37,7 @@ pub enum Tab {
     Monitor,
     Sounds,
     Message,
+    Weather,
 }
 
 const TABS: [(Tab, &str); 6] = [
@@ -60,6 +61,7 @@ const TOOLS: &[(Tab, &str, &str)] = &[
     (Tab::Monitor, icon::MONITOR, "System"),
     (Tab::Sounds, "\u{EC4F}", "Sounds"),
     (Tab::Message, icon::MESSAGE, "Message"),
+    (Tab::Weather, "\u{E706}", "Weather"),
 ];
 
 /// Glyphs in the Segoe MDL2 Assets font.
@@ -103,6 +105,8 @@ pub enum Action {
     Sound(usize),
     StopSounds,
     ShowMessage,
+    Lyrics,
+    Weather(weather::Act),
     Copy(usize),
     ClearClipboard,
     Media(Command),
@@ -161,6 +165,10 @@ pub enum Look {
     Tile,
     Glyph,
     GlyphOff,
+    Emoji,
+    EmojiSmall,
+    /// A plain background.
+    Card,
     /// A row filled up to this level, from 0 to 1.
     Meter(f32),
     /// The same, standing up.
@@ -191,6 +199,8 @@ pub struct View<'a> {
     pub time: &'a str,
     pub date: &'a str,
     pub track: Option<&'a Track>,
+    /// The line being sung, when lyrics are on.
+    pub lyrics: Option<&'a str>,
     pub countdown: &'a str,
     pub focus: bool,
     pub stopwatch: Option<&'a str>,
@@ -218,14 +228,20 @@ pub fn items(view: &View) -> Vec<Item> {
         Tab::Media => match view.track {
             None => list.push(label(110.0, 40.0, Look::Muted, "Nothing playing")),
             Some(track) => {
-                list.push(label(74.0, 30.0, Look::Body, &track.title));
-                list.push(label(104.0, 24.0, Look::Muted, &track.artist));
+                list.push(label(54.0, 28.0, Look::Body, &track.title));
+                list.push(label(80.0, 24.0, Look::Muted, &track.artist));
                 let toggle = if track.playing { icon::PAUSE } else { icon::PLAY };
                 let buttons =
                     [(icon::PREVIOUS, Command::Previous), (toggle, Command::PlayPause), (icon::NEXT, Command::Next)];
-                for (area, (icon, command)) in row(3, 48.0, 146.0, 40.0).zip(buttons) {
+                for (area, (icon, command)) in row(3, 48.0, 144.0, 38.0).zip(buttons) {
                     list.push(button(area, Look::Icon, icon, Action::Media(command)));
                 }
+                if let Some(line) = view.lyrics {
+                    list.push(label(108.0, 28.0, Look::Body, line));
+                }
+                let lyrics =
+                    if view.lyrics.is_some() { "Lyrics from lrclib.net: on" } else { "Lyrics from lrclib.net: off" };
+                list.push(button((110.0, 194.0, WIDTH - 110.0, 226.0), Look::Button, lyrics, Action::Lyrics));
             }
         },
         Tab::Timer => {
@@ -343,6 +359,7 @@ mod tests {
             time: "1:00",
             date: "today",
             track,
+            lyrics: Some("la"),
             countdown: "0:00",
             focus: false,
             stopwatch: None,
@@ -357,7 +374,7 @@ mod tests {
     #[test]
     fn everything_fits_and_no_two_buttons_overlap() {
         let clips: Vec<String> = (0..20).map(|i| format!("clip {i}")).collect();
-        let track = Track { title: "t".into(), artist: "a".into(), playing: true };
+        let track = Track { title: "t".into(), artist: "a".into(), playing: true, started: 0 };
         for (tab, _) in TABS {
             let items = items(&view(tab, &clips, Some(&track)));
             let buttons: Vec<Area> = items.iter().filter(|i| i.action.is_some()).map(|i| i.area).collect();

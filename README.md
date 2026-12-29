@@ -30,6 +30,8 @@ is used here.
 - **System:** processor, memory, disk and network, measured only while you look.
 - **Background sounds:** rain, wind, waves, fire and noise, generated as they play.
 - **Message:** shows your own text on the notch.
+- **Weather, currencies and song lyrics:** from open-meteo.com, exchangerate-api.com
+  and lrclib.net. Nothing is sent until you use them; lyrics are off at first.
 - **Alerts:** volume, charger and low battery, internet, Bluetooth devices and
   copied text. Each can be turned off.
 - **Win+Alt+N** or the tray icon opens it from anywhere, even when hidden.

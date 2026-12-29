@@ -12,8 +12,10 @@ mod editor;
 mod eyes;
 mod led;
 mod links;
+mod lyrics;
 mod media;
 mod monitor;
+mod net;
 mod notch;
 mod notes;
 mod panel;
@@ -29,6 +31,7 @@ mod timers;
 mod tray;
 mod units;
 mod visibility;
+mod weather;
 
 use std::{
     cell::{Cell, RefCell},
@@ -72,8 +75,10 @@ use countdown::Countdown;
 use editor::{Editor, Step};
 use eyes::Eyes;
 use links::Links;
+use lyrics::Lyrics;
 use media::{Media, Track};
 use monitor::Monitor;
+use net::{Net, Topic};
 use notch::{Notch, Phase};
 use notes::Notes;
 use panel::{icon, Action, Setting, Tab, View};
@@ -86,11 +91,13 @@ use sounds::Sounds;
 use timers::{Stopwatch, Water};
 use units::Units;
 use visibility::{presence, Front, Presence};
+use weather::Weather;
 
 const WAKE: usize = 1;
 const WM_MEDIA_CHANGED: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 const WM_SIGNAL: u32 = WM_APP + 3;
+const WM_NET: u32 = WM_APP + 4;
 const HOTKEY: i32 = 1;
 const NOTICE: Duration = Duration::from_secs(2);
 const DEVICE: Duration = Duration::from_secs(4);
@@ -129,6 +136,9 @@ struct App {
     monitor: Monitor,
     sounds: Sounds,
     message: Editor,
+    net: Net,
+    weather: Weather,
+    lyrics: Lyrics,
     /// Where the mouse button went down.
     pressed: Option<(f32, f32)>,
     /// The keyboard goes to the notch, which stays open meanwhile.
@@ -199,6 +209,9 @@ impl App {
             monitor: Monitor::default(),
             sounds: Sounds::default(),
             message: Editor::default(),
+            net: Net::new(notifier(window, WM_NET)),
+            weather: Weather::load(),
+            lyrics: Lyrics::default(),
             pressed: None,
             typing: false,
             typed_from: HWND::default(),
@@ -217,6 +230,7 @@ impl App {
             shown: None,
             front_hook: HWINEVENTHOOK::default(),
         };
+        app.media.report_positions(app.settings.lyrics);
         app.front_changed();
         Ok(app)
     }
@@ -300,6 +314,13 @@ impl App {
         } else {
             self.activities.clear("timer");
         }
+        let playing = self.track.as_ref().filter(|track| track.playing && self.settings.lyrics);
+        let (line, next_line) = playing.map_or((None, None), |track| self.lyrics.at(now as i64 - track.started));
+        let line = line.map(str::to_owned);
+        if let Some(track) = playing {
+            let text = line.clone().unwrap_or_else(|| track.title.clone());
+            self.show("media", icon::MEDIA, &text, Priority::Media, None);
+        }
         let (time, date, until_minute) = system::clock();
         let (icon, text, level) = match self.activities.current(now) {
             Some(activity) => (activity.icon, activity.text.clone(), activity.level),
@@ -314,7 +335,13 @@ impl App {
         };
         let openness = self.notch.openness(now);
         let mut wakes = vec![self.notch.next_wake(now), self.countdown.next_wake(now), self.activities.next_wake()];
-        wakes.extend([Some(now + until_minute), self.save_at, self.water.next_wake(), measured]);
+        wakes.extend([
+            Some(now + until_minute),
+            self.save_at,
+            self.water.next_wake(),
+            measured,
+            next_line.map(|left| now + left),
+        ]);
         if self.tab == Tab::Timer && openness > 0.0 {
             wakes.push(self.stopwatch.next_wake(now));
         }
@@ -332,6 +359,7 @@ impl App {
                 time: &time,
                 date: &date,
                 track: self.track.as_ref(),
+                lyrics: self.settings.lyrics.then(|| line.as_deref().unwrap_or("...")),
                 countdown: &self.countdown.text(now),
                 focus: self.focus.is_some(),
                 stopwatch: self.stopwatch.text(now).as_deref(),
@@ -350,6 +378,7 @@ impl App {
                 Tab::Units => self.units.items(self.typing),
                 Tab::ScreenTime => self.screen_time.items(minute.div_euclid(24 * 60)),
                 Tab::Monitor => self.monitor.items(),
+                Tab::Weather => self.weather.items(self.typing),
                 Tab::Sounds => self.sounds.items(),
                 Tab::Message => vec![
                     panel::field(92.0, 124.0, &self.message, self.typing, "Something to show on the notch"),
@@ -465,6 +494,7 @@ impl App {
                     Tab::Calendar => self.calendar.show_today(system::local_minutes()),
                     Tab::Shelf => self.shelf.refresh(),
                     Tab::ScreenTime => self.count_screen_time(),
+                    Tab::Weather => self.download(|app| app.weather.refresh(system::now())),
                     _ => {}
                 }
             }
@@ -509,7 +539,25 @@ impl App {
                 let saved = self.clocks.act(act);
                 self.report_save(saved);
             }
-            Action::Unit(act) => self.units.act(act),
+            Action::Unit(act) => {
+                self.units.act(act);
+                self.download(|app| app.units.refresh(system::now()));
+            }
+            Action::Weather(weather::Act::Search) => self.download(|app| app.weather.search()),
+            Action::Weather(act) => {
+                self.stop_typing();
+                let saved = self.weather.act(act);
+                self.report_save(saved);
+                self.download(|app| app.weather.refresh(system::now()));
+            }
+            Action::Lyrics => {
+                self.settings.lyrics = !self.settings.lyrics;
+                self.media.report_positions(self.settings.lyrics);
+                self.lyrics.forget();
+                let saved = self.settings.save();
+                self.report_save(saved);
+                self.follow_lyrics();
+            }
             Action::StartTimer(minutes) => {
                 (self.focus, self.stopwatch) = (None, Stopwatch::default());
                 self.countdown.start(minutes, system::now());
@@ -605,6 +653,32 @@ impl App {
         match self.track.as_ref().filter(|track| track.playing).map(|track| track.title.clone()) {
             Some(title) => self.show("media", icon::MEDIA, &title, Priority::Media, None),
             None => self.activities.clear("media"),
+        }
+        self.follow_lyrics();
+        self.wake();
+    }
+
+    fn follow_lyrics(&mut self) {
+        if self.settings.lyrics {
+            self.download(|app| app.track.as_ref().and_then(|track| app.lyrics.follow(track)));
+        }
+    }
+
+    fn download(&mut self, wanted: impl FnOnce(&mut Self) -> Option<(Topic, String)>) {
+        if let Some((topic, url)) = wanted(self) {
+            self.net.get(topic, url);
+        }
+    }
+
+    fn downloaded(&mut self) {
+        while let Ok(reply) = self.net.replies.try_recv() {
+            let text = reply.text.as_deref();
+            match reply.topic {
+                Topic::Cities => self.weather.cities(text),
+                Topic::Weather => self.weather.forecast(text),
+                Topic::Rates => self.units.received(text),
+                Topic::Lyrics(title, artist) => self.lyrics.received(title, artist, text),
+            }
         }
         self.wake();
     }
@@ -706,6 +780,7 @@ impl App {
             Tab::Calendar => Some(&mut self.calendar.editor),
             Tab::Units => Some(&mut self.units.editor),
             Tab::Message => Some(&mut self.message),
+            Tab::Weather if self.weather.choosing() => Some(&mut self.weather.editor),
             _ => None,
         }
     }
@@ -800,6 +875,9 @@ impl App {
     fn enter(&mut self) {
         if self.tab == Tab::Links {
             self.link(links::Act::Go);
+        }
+        if self.tab == Tab::Weather {
+            self.download(|app| app.weather.search());
         }
         if self.tab == Tab::Message {
             self.show_message();
@@ -1005,6 +1083,7 @@ extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam
         WM_CLIPBOARDUPDATE => with_app(App::clipboard_changed),
         WM_MEDIA_CHANGED => with_app(App::media_changed),
         WM_SIGNAL => with_app(App::signalled),
+        WM_NET => with_app(App::downloaded),
         WM_POWERBROADCAST => {
             power_broadcast(wparam, lparam);
             return LRESULT(1);

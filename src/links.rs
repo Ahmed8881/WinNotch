@@ -4,6 +4,7 @@ use std::io;
 
 use crate::{
     editor::Editor,
+    net::escape,
     panel::{self, button, icon, Action, Item, Look, WIDTH},
     store,
 };
@@ -93,15 +94,7 @@ fn address(text: &str) -> Option<String> {
 }
 
 fn search(text: &str) -> String {
-    let mut url = String::from("https://www.google.com/search?q=");
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() {
-            url.push(byte as char);
-        } else {
-            url += &format!("%{byte:02X}");
-        }
-    }
-    url
+    format!("https://www.google.com/search?q={}", escape(text))
 }
 
 #[cfg(test)]
@@ -116,10 +109,5 @@ mod tests {
         {
             assert_eq!(address(text), None, "{text}");
         }
-    }
-
-    #[test]
-    fn searches_are_escaped() {
-        assert_eq!(search("a&b é"), "https://www.google.com/search?q=a%26b%20%C3%A9");
     }
 }

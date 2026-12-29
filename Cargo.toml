@@ -5,6 +5,7 @@ edition = "2021"
 description = "A notch for Windows"
 
 [dependencies]
+serde_json = { version = "1", default-features = false, features = ["std"] }
 # The `implement` macro in `windows` needs it by name.
 windows-core = "0.61"
 # Points, as Direct2D wants them.
@@ -30,6 +31,7 @@ features = [
     "Win32_Media_Audio_Endpoints",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinHttp",
     "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Storage_FileSystem",
@@ -61,3 +63,10 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Nearly as fast as release and much quicker to build, for trying things out.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

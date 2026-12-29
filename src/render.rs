@@ -63,6 +63,8 @@ pub struct Renderer {
     value: IDWriteTextFormat,
     value_center: IDWriteTextFormat,
     large_icon: IDWriteTextFormat,
+    emoji: IDWriteTextFormat,
+    emoji_small: IDWriteTextFormat,
     large: IDWriteTextFormat,
     icon: IDWriteTextFormat,
     edit: IDWriteTextFormat,
@@ -104,6 +106,8 @@ impl Renderer {
                 row,
                 value,
                 value_center: text_format(&write, w!("Segoe UI"), 12.0)?,
+                emoji: text_format(&write, w!("Segoe UI Emoji"), 28.0)?,
+                emoji_small: text_format(&write, w!("Segoe UI Emoji"), 14.0)?,
                 large_icon: text_format(&write, w!("Segoe MDL2 Assets"), 18.0)?,
                 large: text_format(&write, w!("Segoe UI"), 34.0)?,
                 icon: text_format(&write, w!("Segoe MDL2 Assets"), 14.0)?,
@@ -289,6 +293,9 @@ impl Renderer {
                 }
                 return;
             }
+            Look::Card => return self.fill(area, 8.0, BUTTON, alpha),
+            Look::Emoji => return self.text(&item.text, &self.emoji, area, tint(accent), alpha),
+            Look::EmojiSmall => return self.text(&item.text, &self.emoji_small, area, tint(accent), alpha),
             Look::GlyphOff => (&self.large_icon, GREY, None),
             Look::Glyph => (&self.large_icon, tint(accent), None),
             Look::Field { lines, caret } => return self.field(&item.text, area, lines, caret, WHITE, hover, alpha),

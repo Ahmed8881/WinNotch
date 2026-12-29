@@ -7,7 +7,7 @@ use windows::{
         Globalization::*,
         Graphics::Gdi::*,
         System::{
-            SystemInformation::{GetLocalTime, GetTickCount64},
+            SystemInformation::{GetLocalTime, GetSystemTimeAsFileTime, GetTickCount64},
             Threading::*,
         },
         UI::{
@@ -43,6 +43,12 @@ pub fn clock() -> (String, String, u64) {
         let left = 60_000 - u64::from(local.wSecond) * 1000 - u64::from(local.wMilliseconds).min(999);
         (time, date, left)
     }
+}
+
+/// Universal time in units of 100 nanoseconds since 1601.
+pub fn file_time() -> i64 {
+    let time = unsafe { GetSystemTimeAsFileTime() };
+    (i64::from(time.dwHighDateTime) << 32) | i64::from(time.dwLowDateTime)
 }
 
 /// Local time in minutes since 1970.
