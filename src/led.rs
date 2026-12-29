@@ -44,6 +44,7 @@ pub fn paint_as(
         EyeStyle::Round => (5.5, 5.5, 5.5),
         EyeStyle::Square => (5.0, 5.0, 1.0),
         EyeStyle::Wide => (7.0, 3.5, 3.0),
+        EyeStyle::Toy | EyeStyle::Amber | EyeStyle::Cat => (6.0, 6.5, 6.0),
     };
     let eye_h = (tall * (1.0 - pose.lid)).max(0.7) * scale;
     let eye_w = width * scale;
@@ -64,10 +65,54 @@ pub fn paint_as(
             let from_eye = (dx - pose.x * 5.0 * scale).abs() - 9.0 * scale;
             let distance = rounded(from_eye, dy - eye_y, eye_w, eye_h, radius);
             let glow = (1.0 - distance / (GLOW * scale)).clamp(0.0, 1.0);
+            let look = (from_middle(dx, pose, scale), (dy - eye_y) / scale);
+            let (color, glow) = match iris(style, look, pose) {
+                Some(color) => (color, 0.0),
+                None => (led, glow),
+            };
             let light = coverage(distance).max(glow * glow * 0.4) * lid;
-            canvas.pixels[row * canvas.width + column] = blend(light, visor, led, canvas.back);
+            canvas.pixels[row * canvas.width + column] = blend(light, visor, color, canvas.back);
         }
     }
+}
+
+/// How far right of the middle of its own eye a pixel is, at scale 1.
+fn from_middle(dx: f32, pose: Pose, scale: f32) -> f32 {
+    let x = dx / scale - pose.x * 5.0;
+    x - 9.0 * x.signum()
+}
+
+/// The colour of a lifelike eye, lit from the upper left, `(x, y)` from its middle. `None` for lit eyes.
+fn iris(style: EyeStyle, (x, y): (f32, f32), pose: Pose) -> Option<Color> {
+    // The iris at its edge and near the pupil, its size, and half the width of the pupil.
+    let (edge, inner, size, pupil_w) = match style {
+        EyeStyle::Toy => ([52.0, 98.0, 150.0], [150.0, 205.0, 235.0], 4.1, 1.9),
+        EyeStyle::Amber => ([122.0, 54.0, 10.0], [255.0, 190.0, 70.0], 5.4, 2.4),
+        EyeStyle::Cat => ([48.0, 92.0, 34.0], [206.0, 226.0, 98.0], 5.8, 1.1),
+        _ => return None,
+    };
+    let mix = |from: Color, to: Color, amount: f32| -> Color {
+        std::array::from_fn(|i| from[i] + (to[i] - from[i]) * amount.clamp(0.0, 1.0))
+    };
+    let (ix, iy) = (x - pose.x * 1.8, y - pose.y * 1.4);
+    let (out, angle) = (ix.hypot(iy) / size, iy.atan2(ix));
+    // Fibres run from the pupil to the rim, uneven like the real thing.
+    let fibres = (angle * 23.0 + (angle * 7.0).sin() * 2.0).sin() * 0.5 + (angle * 41.0).sin() * 0.3;
+    let mut color = mix(inner, edge, (out - 0.35) * 1.5 + fibres * 0.16);
+    // Light passes through and gathers on the side away from the lamp.
+    color = mix(color, inner, ((ix + iy) / size * 0.6).max(0.0) * (1.0 - out).max(0.0) * 1.6);
+    color = mix(color, [16.0, 12.0, 12.0], (out - 0.80) * 4.5);
+    let pupil_h = if style == EyeStyle::Cat { 4.7 } else { pupil_w };
+    let pupil = 1.0 - (ix / pupil_w).hypot(iy / pupil_h);
+    color = mix(color, [6.0, 5.0, 8.0], pupil * pupil_w * 1.6 + 0.5);
+    let white = mix([246.0, 243.0, 240.0], [176.0, 160.0, 158.0], (x.hypot(y) / 6.5).powi(3));
+    color = mix(color, white, (out - 1.0) * size * 1.6 + 0.5);
+    // The upper lid throws a shadow, and the ball turns away from the light at its edge.
+    let shade = ((-y - 2.2) / 5.0).max(0.0) * 0.75 + ((x.hypot(y) - 4.6) / 2.4).max(0.0) * 0.45;
+    color = mix(color, [10.0, 8.0, 12.0], shade);
+    let spot = |sx: f32, sy: f32, size: f32| (1.0 - ((x - sx).hypot(y - sy) - size) / 0.7).clamp(0.0, 1.0);
+    let color = mix(color, [255.0; 3], spot(-1.9, -2.3, 0.9) * 0.95);
+    Some(mix(color, [255.0; 3], spot(2.0, 2.4, 0.3) * 0.4))
 }
 
 fn blend(light: f32, visor: f32, led: Color, back: [f32; 4]) -> u32 {
@@ -90,6 +135,7 @@ pub fn rounded(x: f32, y: f32, half_w: f32, half_h: f32, radius: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::Choice;
 
     const LED: Color = [90.0, 220.0, 255.0];
     const WIDTH: usize = 60;
@@ -142,6 +188,22 @@ mod tests {
             LED,
         );
         assert_eq!(pixels, picture(Pose::default(), 0.0));
+    }
+
+    #[test]
+    fn every_style_draws_two_different_looking_eyes() {
+        let pictures: Vec<_> = EyeStyle::ALL
+            .iter()
+            .map(|(style, ..)| {
+                let mut pixels = vec![BLACK; WIDTH * 30];
+                let mut canvas = Canvas { pixels: &mut pixels, width: WIDTH, back: super::BLACK };
+                paint_as(&mut canvas, (30.0, 15.0), 1.0, Pose::default(), 0.0, LED, *style);
+                pixels
+            })
+            .collect();
+        for (index, one) in pictures.iter().enumerate() {
+            assert!(pictures[index + 1..].iter().all(|other| other != one));
+        }
     }
 
     #[test]
