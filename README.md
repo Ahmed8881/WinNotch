@@ -50,11 +50,11 @@ Everything can be changed in one window, with a search (Ctrl+K) and a live previ
 | **The notch** | Three shapes: a notch that grows out of the screen edge, a line, or a floating island. Time and battery at rest, and four opening animations. |
 | **Eyes and pets** | Eyes in seven kinds, from robotic to cat, or one of seven pets. They follow the pointer, blink and look around. Or neither, and see the time instead. |
 | **Hello** | Says hello with your name when you sign in, and then the eyes wake up. |
-| **Media** | Shows and controls whatever is playing, with synced lyrics if you want them. |
+| **Media** | Shows and controls whatever is playing, with its cover, with synced lyrics if you want them. |
 | **Alerts** | Copied text, screenshots, volume, charger and low battery, internet, Bluetooth. Each can be turned off. |
 | **Water and breaks** | A reminder to drink every 2 hours, or as often as you choose, and a count of today's glasses. |
 | **Timer** | Countdowns, 25/5 focus rounds and a stopwatch. |
-| **Clipboard** | The last 20 texts you copied, in memory only. Skips what a password manager marks as private. |
+| **Clipboard** | The last 20 texts you copied, in memory only. Pin the ones you need again. Skips what a password manager marks as private. |
 | **Notes, calendar, links** | Saved on this PC. The calendar repeats events and reminds you. |
 | **File shelf** | Drop files on the notch, drag them out later. |
 | **Phone transfer** | Scan a code to send files to and from a phone on the same network. |
@@ -64,7 +64,7 @@ Everything can be changed in one window, with a search (Ctrl+K) and a live previ
 | **Background sounds** | Rain, wind, waves, fire and noise, generated as they play. |
 | **AI usage** | Tokens used by Claude Code and Codex, counted from their logs on this PC. |
 | **Visitors and sales** | From Plausible and Stripe with your own keys, kept encrypted. |
-| **Settings** | Ten themes including liquid glass, colours, shape, size, edge light, rules per app, 15 languages and backups. |
+| **Settings** | Ten themes including liquid glass, colours, shape, size, edge light, rules per app, which tools you see, 15 languages and backups. |
 
 **Win+Alt+N** or the tray icon opens it from anywhere. Arrow keys, Tab, Enter and Esc work inside.
 
