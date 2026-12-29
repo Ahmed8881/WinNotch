@@ -269,7 +269,7 @@ impl Corners {
     pub fn radius(self) -> f32 {
         match self {
             Self::Square => 5.0,
-            Self::Normal => 16.0,
+            Self::Normal => 14.0,
             Self::Round => 24.0,
         }
     }
@@ -306,7 +306,7 @@ impl Opacity {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EyeStyle {
-    Robot,
+    Pill,
     Round,
     Square,
     Wide,
@@ -317,7 +317,7 @@ pub enum EyeStyle {
 
 impl Choice for EyeStyle {
     const ALL: &'static [(Self, &'static str, &'static str)] = &[
-        (Self::Robot, "robot", "Robot"),
+        (Self::Pill, "pill", "Classic"),
         (Self::Toy, "toy", "Toy"),
         (Self::Amber, "amber", "Amber"),
         (Self::Cat, "cat", "Cat"),
@@ -664,7 +664,7 @@ pub const FIELDS: &[(Setting, &str, Page, &str)] = &[
     (Setting::Keys, "keys", Page::General, "Shortcut"),
     (Setting::Theme, "theme", Page::Look, "Theme"),
     (Setting::Accent, "accent", Page::Look, "Colour"),
-    (Setting::Eyes, "eyes", Page::Companion, "Robotic eyes"),
+    (Setting::Eyes, "eyes", Page::Companion, "Eyes"),
     (Setting::EyeStyle, "eye_style", Page::Companion, "Eye style"),
     (Setting::Beside, "beside", Page::Companion, "Time next to the eyes"),
     (Setting::Pet, "pet", Page::Companion, "Pet instead of eyes"),
@@ -698,11 +698,12 @@ pub const FIELDS: &[(Setting, &str, Page, &str)] = &[
     (Setting::Greetings, "greetings", Page::Notch, "Greet me"),
     (Setting::Festivals, "festivals", Page::Notch, "Festival greetings"),
     (Setting::Alert(Alert::Volume), "alert:volume", Page::Alerts, "Volume alerts"),
+    (Setting::Alert(Alert::Brightness), "alert:brightness", Page::Alerts, "Brightness alerts"),
     (Setting::Alert(Alert::Battery), "alert:battery", Page::Alerts, "Battery alerts"),
     (Setting::Alert(Alert::Network), "alert:network", Page::Alerts, "Internet alerts"),
     (Setting::Alert(Alert::Bluetooth), "alert:bluetooth", Page::Alerts, "Bluetooth alerts"),
     (Setting::Alert(Alert::Copied), "alert:copied", Page::Alerts, "Copy alerts"),
-    (Setting::ShowCopied, "show_copied", Page::Alerts, "Show copied text"),
+    (Setting::ShowCopied, "preview_copied", Page::Alerts, "Show copied text"),
     (Setting::Alert(Alert::Screenshot), "alert:screenshot", Page::Alerts, "Screenshot alerts"),
     (Setting::Water, "water", Page::Alerts, "Drink water every"),
     (Setting::Breaks, "breaks", Page::Alerts, "Take a break every"),
@@ -755,12 +756,13 @@ pub fn about(setting: Setting) -> &'static str {
         Setting::Timers => "Time left while a timer runs.",
         Setting::ShowBattery => "Green while charging, red when low.",
         Setting::Alert(Alert::Volume) => "A level when you change the volume.",
+        Setting::Alert(Alert::Brightness) => "A level when you change the brightness of a laptop screen.",
         Setting::Alert(Alert::Battery) => "Charger in or out, and a low battery.",
         Setting::Alert(Alert::Network) => "When the internet goes or comes back.",
         Setting::Alert(Alert::Bluetooth) => "When a device connects or leaves.",
         Setting::Alert(Alert::Copied) => "Each time you copy text.",
-        Setting::ShowCopied => "Shows the start of the text, not just that it was copied.",
-        Setting::Alert(Alert::Screenshot) => "Each time you take one.",
+        Setting::ShowCopied => "Shows the start of the text. Off, it only says that text was copied.",
+        Setting::Alert(Alert::Screenshot) => "Each time you take one or copy a picture.",
         Setting::Water => "A glass on the notch. Count them on the timer page.",
         Setting::Breaks => "Being away from the PC counts as a break.",
         Setting::Forget => "Copied text is kept in memory only, never on disk.",
@@ -777,6 +779,7 @@ pub fn about(setting: Setting) -> &'static str {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Alert {
     Volume,
+    Brightness,
     Battery,
     Network,
     Bluetooth,
@@ -789,6 +792,7 @@ impl Alert {
     pub fn id(self) -> &'static str {
         match self {
             Self::Volume => "volume",
+            Self::Brightness => "brightness",
             Self::Battery => "battery",
             Self::Network => "network",
             Self::Bluetooth => "bluetooth",
@@ -850,7 +854,7 @@ pub struct Settings {
     pub size: Size,
     pub display: Display,
     /// Which alerts are shown, in the order of `Alert`.
-    pub alerts: [bool; 6],
+    pub alerts: [bool; 7],
     /// By program file name, in lower case.
     pub apps: BTreeMap<String, AppRule>,
     /// Names of the tools that are not wanted.
@@ -861,14 +865,14 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             eyes: true,
-            eye_style: EyeStyle::Robot,
+            eye_style: EyeStyle::Pill,
             pet: false,
             kind: Kind::Cat,
             own_colours: true,
             talk: Talk::Calm,
             water: Every::TwoHours,
             breaks: Every::Never,
-            show_copied: true,
+            show_copied: false,
             face: Face::Digital,
             show_time: true,
             edge_speed: EdgeSpeed::Normal,
@@ -906,7 +910,7 @@ impl Default for Settings {
             edge: Edge::Off,
             size: Size::Normal,
             display: Display::Main,
-            alerts: [true; 6],
+            alerts: [true; 7],
             apps: BTreeMap::new(),
             hidden: Vec::new(),
         }

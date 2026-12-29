@@ -424,7 +424,7 @@ fn control(row: &Row, window: &Window, middle: f32, put: &mut impl FnMut(Item), 
 /// The list of pages, and the buttons of the window.
 fn side(window: &Window, put: &mut impl FnMut(Item)) {
     put(plain((0.0, 0.0, SIDE, window.height), Look::Pane, ""));
-    put(plain((18.0, 21.0, 68.0, 43.0), Look::Eyes(EyeStyle::Robot), ""));
+    put(plain((18.0, 21.0, 68.0, 43.0), Look::Eyes(EyeStyle::Pill), ""));
     put(plain((78.0, 14.0, SIDE - 10.0, 34.0), Look::Label, "WinNotch"));
     put(plain((78.0, 33.0, SIDE - 10.0, 52.0), Look::Note, "Free"));
     let searching = window.typing == Typing::Search;
@@ -432,7 +432,7 @@ fn side(window: &Window, put: &mut impl FnMut(Item)) {
     let field = (left, 66.0, right, 102.0);
     if window.query.text().is_empty() {
         put(button(field, Look::Hint { lines: false, caret: searching }, tr("Search"), Action::Find));
-        put(plain((right - 50.0, 73.0, right - 4.0, 93.0), Look::Note, "Ctrl K"));
+        put(plain((right - 50.0, 74.5, right - 4.0, 94.5), Look::Note, "Ctrl K"));
     } else {
         let caret = searching.then(|| window.query.caret());
         put(button(field, Look::Field { lines: false, caret }, window.query.text(), Action::Find));

@@ -15,7 +15,6 @@ Clock|Uhr|Reloj|Horloge|Orologio|Relógio|Klok|Zegar|Saat|Часы|Годинн�
 Greet me|Begrüßen|Saludarme|Me saluer|Salutami|Cumprimentar-me|Begroet mij|Witaj mnie|Beni selamla|Приветствие|Вітання|あいさつ|인사하기|问候我|अभिवादन
 Theme|Design|Tema|Thème|Tema|Tema|Thema|Motyw|Tema|Тема|Тема|テーマ|테마|主题|थीम
 Colour|Farbe|Color|Couleur|Colore|Cor|Kleur|Kolor|Renk|Цвет|Колір|色|색상|颜色|रंग
-Robotic eyes|Roboteraugen|Ojos de robot|Yeux de robot|Occhi robotici|Olhos robóticos|Robotogen|Oczy robota|Robot gözler|Глаза робота|Очі робота|ロボットの目|로봇 눈|机器人眼睛|रोबोट आँखें
 Eye style|Augenform|Estilo de ojos|Style des yeux|Stile degli occhi|Estilo dos olhos|Oogstijl|Styl oczu|Göz stili|Стиль глаз|Стиль очей|目のスタイル|눈 스타일|眼睛样式|आँखों की शैली
 Pet instead of eyes|Haustier statt Augen|Mascota en vez de ojos|Animal au lieu des yeux|Animaletto al posto degli occhi|Mascote em vez de olhos|Huisdier in plaats van ogen|Zwierzak zamiast oczu|Göz yerine evcil hayvan|Питомец вместо глаз|Улюбленець замість очей|目の代わりにペット|눈 대신 펫|用宠物代替眼睛|आँखों की जगह पालतू
 Background|Hintergrund|Fondo|Arrière-plan|Sfondo|Fundo|Achtergrond|Tło|Arka plan|Фон|Тло|背景|배경|背景|पृष्ठभूमि
@@ -122,8 +121,6 @@ Never|Nie|Nunca|Jamais|Mai|Nunca|Nooit|Nigdy|Hiçbir zaman|Никогда|Нік
 30 minutes|30 Minuten|30 minutos|30 minutes|30 minuti|30 minutos|30 minuten|30 minut|30 dakika|30 минут|30 хвилин|30 分|30분|30 分钟|30 मिनट
 90 minutes|90 Minuten|90 minutos|90 minutes|90 minuti|90 minutos|90 minuten|90 minut|90 dakika|90 минут|90 хвилин|90 分|90분|90 分钟|90 मिनट
 2 hours|2 Stunden|2 horas|2 heures|2 ore|2 horas|2 uur|2 godziny|2 saat|2 часа|2 години|2 時間|2시간|2 小时|2 घंटे
-Screenshot taken|Bildschirmfoto erstellt|Captura hecha|Capture prise|Schermata acquisita|Captura feita|Schermafbeelding gemaakt|Zrobiono zrzut ekranu|Ekran görüntüsü alındı|Снимок экрана сделан|Знімок екрана зроблено|スクリーンショットを撮りました|스크린샷 찍음|已截图|स्क्रीनशॉट लिया
-Picture copied|Bild kopiert|Imagen copiada|Image copiée|Immagine copiata|Imagem copiada|Afbeelding gekopieerd|Skopiowano obraz|Resim kopyalandı|Изображение скопировано|Зображення скопійовано|画像をコピーしました|이미지 복사됨|已复制图片|चित्र कॉपी हुआ
 Time for a break|Zeit für eine Pause|Hora de descansar|C'est l'heure de la pause|È ora di una pausa|Hora de uma pausa|Tijd voor een pauze|Czas na przerwę|Mola zamanı|Время отдохнуть|Час відпочити|休憩しましょう|쉴 시간|该休息了|विराम का समय
 Shortcut|Tastenkürzel|Atajo|Raccourci|Scorciatoia|Atalho|Sneltoets|Skrót|Kısayol|Сочетание клавиш|Сполучення клавіш|ショートカット|단축키|快捷键|शॉर्टकट
 Style|Stil|Estilo|Style|Stile|Estilo|Stijl|Styl|Stil|Стиль|Стиль|スタイル|스타일|样式|शैली
@@ -156,3 +153,17 @@ Narrow|Schmal|Estrecho|Étroit|Stretto|Estreito|Smal|Wąski|Dar|Узкий|Ву�
 Automatic|Automatisch|Automático|Automatique|Automatico|Automático|Automatisch|Automatyczny|Otomatik|Автоматически|Автоматично|自動|자동|自动|स्वचालित
 Width|Breite|Ancho|Largeur|Larghezza|Largura|Breedte|Szerokość|Genişlik|Ширина|Ширина|幅|너비|宽度|चौड़ाई
 Pin|Anheften|Fijar|Épingler|Fissa|Fixar|Vastmaken|Przypnij|Sabitle|Закрепить|Закріпити|固定|고정|固定|पिन करें
+Classic|Klassisch|Clásico|Classique|Classico|Clássico|Klassiek|Klasyczne|Klasik|Классика|Класика|クラシック|클래식|经典|क्लासिक
+Volume|Lautstärke|Volumen|Volume|Volume|Volume|Volume|Głośność|Ses|Громкость|Гучність|音量|음량|音量|वॉल्यूम
+Brightness|Helligkeit|Brillo|Luminosité|Luminosità|Brilho|Helderheid|Jasność|Parlaklık|Яркость|Яскравість|明るさ|밝기|亮度|चमक
+Brightness alerts|Helligkeit|Avisos de brillo|Alertes de luminosité|Avvisi luminosità|Alertas de brilho|Helderheid|Jasność|Parlaklık|Яркость|Яскравість|明るさの通知|밝기 알림|亮度提醒|चमक सूचनाएँ
+Mute|Stumm|Silenciar|Muet|Muto|Silenciar|Dempen|Wycisz|Sessiz|Без звука|Без звуку|消音|음소거|静音|म्यूट
+Text|Text|Texto|Texte|Testo|Texto|Tekst|Tekst|Metin|Текст|Текст|テキスト|텍스트|文本|टेक्स्ट
+Link|Link|Enlace|Lien|Link|Ligação|Link|Link|Bağlantı|Ссылка|Посилання|リンク|링크|链接|लिंक
+Image|Bild|Imagen|Image|Immagine|Imagem|Afbeelding|Obraz|Resim|Картинка|Зображення|画像|이미지|图片|चित्र
+Charging|Lädt|Cargando|En charge|In carica|A carregar|Laadt op|Ładowanie|Şarj oluyor|Заряжается|Заряджається|充電中|충전 중|正在充电|चार्ज हो रहा है
+On battery|Akkubetrieb|Con batería|Sur batterie|A batteria|Com bateria|Op batterij|Na baterii|Pilde|От батареи|Від батареї|バッテリー駆動|배터리 사용|使用电池|बैटरी पर
+Low battery|Akku schwach|Batería baja|Batterie faible|Batteria scarica|Bateria fraca|Batterij bijna leeg|Słaba bateria|Pil zayıf|Низкий заряд|Низький заряд|残量低下|배터리 부족|电量不足|बैटरी कम
+Connected|Verbunden|Conectado|Connecté|Connesso|Ligado|Verbonden|Połączono|Bağlandı|Подключено|Підключено|接続済み|연결됨|已连接|जुड़ा
+Disconnected|Getrennt|Desconectado|Déconnecté|Disconnesso|Desligado|Losgekoppeld|Rozłączono|Ayrıldı|Отключено|Відключено|切断|연결 끊김|已断开|हटा
+Muted|Stumm|Silenciado|Muet|Silenziato|Silenciado|Gedempt|Wyciszono|Sessizde|Без звука|Без звуку|消音中|음소거됨|已静音|म्यूट है

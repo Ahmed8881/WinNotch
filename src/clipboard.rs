@@ -7,7 +7,7 @@ use windows::{
         System::{
             DataExchange::*,
             Memory::*,
-            Ole::{CF_BITMAP, CF_HDROP, CF_UNICODETEXT},
+            Ole::{CF_BITMAP, CF_UNICODETEXT},
             Threading::Sleep,
         },
     },
@@ -94,14 +94,11 @@ pub fn read(window: HWND) -> Option<String> {
     }
 }
 
-/// A picture was copied: `Some(true)` for a screenshot, which unlike other pictures comes with nothing else.
-pub fn picture() -> Option<bool> {
+/// Whether a picture was copied, like a screenshot.
+pub fn picture() -> bool {
     unsafe {
-        IsClipboardFormatAvailable(CF_BITMAP.0.into()).ok()?;
-        if has(w!("ExcludeClipboardContentFromMonitorProcessing")) {
-            return None;
-        }
-        Some(!has(w!("HTML Format")) && IsClipboardFormatAvailable(CF_HDROP.0.into()).is_err())
+        IsClipboardFormatAvailable(CF_BITMAP.0.into()).is_ok()
+            && !has(w!("ExcludeClipboardContentFromMonitorProcessing"))
     }
 }
 
