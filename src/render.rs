@@ -3,7 +3,7 @@
 //! Software Direct2D keeps memory low: a GPU device costs far more than these few pixels need.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     sync::Arc,
 };
 
@@ -29,21 +29,40 @@ use crate::{
     led,
     media::COVER_SIZE,
     notch::BOUNCE,
-    panel::{Area, Item, Look, COVER, HEADER, HEIGHT, WIDTH},
-    pet::{Mood, Pet},
+    panel::{self, Area, Item, Look, COVER, HEADER, HEIGHT, WIDTH},
+    pet::{self, Mood, Pet},
     settings::{Edge, EyeStyle, Kind, Rest, Settings, Shape, Theme, Visibility},
 };
 
-pub const RESTING: (f32, f32) = (188.0, 30.0);
+pub const RESTING: (f32, f32) = (186.0, 30.0);
 /// Width with nothing but eyes.
-pub const EYES_ONLY: f32 = 132.0;
+pub const EYES_ONLY: f32 = 86.0;
 /// A thin bar, without text or eyes.
 pub const SMALL: (f32, f32) = (120.0, 6.0);
 pub const OPEN: (f32, f32) = (WIDTH, HEIGHT);
 /// Room for the notch at its largest.
 pub const ROOM: (f32, f32) = (WIDTH * (1.0 + BOUNCE) + 2.0 * SHOULDER, HEIGHT * (1.0 + BOUNCE));
 /// How far a notch curves out along the edge of the screen, on each side.
-const SHOULDER: f32 = 10.0;
+const SHOULDER: f32 = 12.0;
+
+/// Width and height of that curve. A small notch has a small one, and the open panel has none.
+fn curve(width: f32, height: f32, openness: f32) -> (f32, f32) {
+    let left = (1.0 - openness).clamp(0.0, 1.0).powf(1.5);
+    ((width * 0.095).min(SHOULDER) * left, (height * 0.35).min(10.0) * left)
+}
+
+/// The open panel is rounder than the resting notch.
+fn rounding(frame: &Frame) -> f32 {
+    frame.corners + 8.0 * frame.openness
+}
+
+/// Room at both ends of a short message, its glyph with the gap after it, and its bar with the gaps around it.
+const END: f32 = 20.0;
+const GLYPH: f32 = 32.0;
+const BAR: (f32, f32, f32) = (20.0, 64.0, 12.0);
+/// The bar's percentage does not move when it gets another digit.
+const PERCENT: f32 = 34.0;
+const LONGEST: f32 = 380.0;
 
 pub fn shoulder(shape: Shape) -> f32 {
     if shape == Shape::Notch {
@@ -73,7 +92,7 @@ const fn palette(theme: Theme) -> Palette {
     let dark = Palette {
         back: BLACK,
         ink: WHITE,
-        muted: rgb(170, 175, 185),
+        muted: rgb(172, 172, 177),
         button: rgb(38, 38, 42),
         hover: rgb(68, 68, 76),
         accent: 1.0,
@@ -155,7 +174,11 @@ pub struct Frame {
     /// Shown while resting.
     pub icon: &'static str,
     pub text: String,
+    /// Shown after the text, less important.
+    pub detail: String,
     pub level: Option<f32>,
+    /// The cover of the song on the resting notch.
+    pub art: Option<Arc<[u32]>>,
     /// The cover of the song on the page, `COVER_SIZE` pixels wide and high.
     pub cover: Option<Arc<[u32]>>,
     /// The text is only the time or date.
@@ -185,6 +208,9 @@ pub struct Renderer {
     line: IDWriteTextFormat,
     /// Time and battery while resting, from the left and from the right.
     clock: IDWriteTextFormat,
+    /// A short message, and what comes after it.
+    title: IDWriteTextFormat,
+    detail: IDWriteTextFormat,
     percent: IDWriteTextFormat,
     row: IDWriteTextFormat,
     value: IDWriteTextFormat,
@@ -192,6 +218,8 @@ pub struct Renderer {
     large_icon: IDWriteTextFormat,
     emoji: IDWriteTextFormat,
     emoji_small: IDWriteTextFormat,
+    /// In front of a short message.
+    sticker: IDWriteTextFormat,
     large: IDWriteTextFormat,
     icon: IDWriteTextFormat,
     edit: IDWriteTextFormat,
@@ -228,25 +256,31 @@ impl Renderer {
             let brush = target.CreateSolidColorBrush(&WHITE, None)?;
             let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let surface = Surface::new((size.0 * scale).ceil() as i32, (size.1 * scale).ceil() as i32)?;
-            let row = text_format(&write, w!("Segoe UI"), 13.0)?;
+            let icons = icon_font(&write);
+            let row = text_format(&write, INTER, 13.0)?;
             row.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
-            let big = text_format(&write, w!("Segoe UI Variable Display"), 28.0)?;
+            let big = text_format(&write, INTER, 28.0)?;
             big.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
             let note = regular(&write, 13.0)?;
             note.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
             note.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
-            let caption = text_format(&write, w!("Segoe UI"), 13.0)?;
-            let corner = text_format(&write, w!("Segoe MDL2 Assets"), 10.0)?;
-            let tile = text_format(&write, w!("Segoe MDL2 Assets"), 13.0)?;
-            let line = text_format(&write, w!("Segoe UI"), 13.5)?;
+            let caption = text_format(&write, INTER, 13.0)?;
+            let corner = text_format(&write, icons, 10.0)?;
+            let tile = text_format(&write, icons, 13.0)?;
+            let line = text_format(&write, INTER, 13.5)?;
             line.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
-            let clock = medium(&write, 12.5)?;
+            let title = text_format(&write, INTER, 15.0)?;
+            title.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+            let detail = regular(&write, 13.5)?;
+            detail.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            detail.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            let clock = medium(&write, 11.0)?;
             clock.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
-            let percent = medium(&write, 12.5)?;
+            let percent = medium(&write, 11.0)?;
             percent.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
-            let value = text_format(&write, w!("Segoe UI"), 13.0)?;
+            let value = text_format(&write, INTER, 13.0)?;
             value.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
-            let edit = text_format(&write, w!("Segoe UI"), 14.0)?;
+            let edit = text_format(&write, INTER, 14.0)?;
             edit.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
             edit.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
             edit.SetTrimming(&DWRITE_TRIMMING::default(), None)?;
@@ -254,18 +288,21 @@ impl Renderer {
                 factory,
                 target,
                 brush,
-                small: text_format(&write, w!("Segoe UI"), 14.0)?,
+                small: text_format(&write, INTER, 14.0)?,
                 line,
                 clock,
+                title,
+                detail,
                 percent,
                 row,
                 value,
-                value_center: text_format(&write, w!("Segoe UI"), 12.0)?,
+                value_center: text_format(&write, INTER, 12.0)?,
                 emoji: text_format(&write, w!("Segoe UI Emoji"), 28.0)?,
                 emoji_small: text_format(&write, w!("Segoe UI Emoji"), 14.0)?,
-                large_icon: text_format(&write, w!("Segoe MDL2 Assets"), 18.0)?,
-                large: text_format(&write, w!("Segoe UI"), 34.0)?,
-                icon: text_format(&write, w!("Segoe MDL2 Assets"), 14.0)?,
+                sticker: text_format(&write, w!("Segoe UI Emoji"), 19.0)?,
+                large_icon: text_format(&write, icons, 18.0)?,
+                large: text_format(&write, INTER, 34.0)?,
+                icon: text_format(&write, icons, 14.0)?,
                 edit,
                 write,
                 surface,
@@ -297,7 +334,7 @@ impl Renderer {
         let left = center_x - size.cx / 2;
         let height = size.cy as f32 / self.scale;
         let (upper, lower) = match frame.shape {
-            Shape::Notch => (0.0, frame.corners.min(height - SHOULDER.min(height / 2.0))),
+            Shape::Notch => (0.0, rounding(frame).min(height / 2.0)),
             Shape::Bar => (0.0, (frame.corners * 0.5).min(height)),
             Shape::Pill => (frame.corners.max(16.0).min(height / 2.0), frame.corners.max(16.0).min(height / 2.0)),
         };
@@ -326,11 +363,11 @@ impl Renderer {
             self.target.BeginDraw();
             self.target.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
             self.target.SetTransform(&Matrix3x2::translation(side, 0.0));
-            let body = self.body(frame.shape, width, height, frame.corners, 0.0)?;
+            let body = self.body(frame.shape, (width, height), rounding(frame), 0.0, frame.openness)?;
             self.brush.SetColor(&self.palette.get().back);
             self.target.FillGeometry(&body, &self.brush, None);
             self.contents(width, height, frame);
-            let edge = self.body(frame.shape, width, height, frame.corners, 0.75)?;
+            let edge = self.body(frame.shape, (width, height), rounding(frame), 0.75, frame.openness)?;
             if frame.theme == Theme::Glass {
                 self.shine(&edge, width, height)?;
             }
@@ -374,7 +411,14 @@ impl Renderer {
     }
 
     /// The outline of the notch, moved inwards by `inset`.
-    fn body(&self, shape: Shape, width: f32, height: f32, corners: f32, inset: f32) -> Result<ID2D1Geometry> {
+    fn body(
+        &self,
+        shape: Shape,
+        (width, height): (f32, f32),
+        corners: f32,
+        inset: f32,
+        openness: f32,
+    ) -> Result<ID2D1Geometry> {
         let (left, right, bottom) = (inset, width - inset, height - inset);
         unsafe {
             if shape != Shape::Notch {
@@ -390,27 +434,34 @@ impl Renderer {
                     .CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius })?
                     .cast();
             }
-            let side = SHOULDER.min(height / 2.0);
-            let round = corners.min(height - side);
+            let (side, drop) = curve(width, height, openness);
+            let round = corners.min(height - drop - inset);
             let arc = |x, y, radius: f32, sweep| D2D1_ARC_SEGMENT {
                 point: point(x, y),
                 size: D2D_SIZE_F { width: radius, height: radius },
                 sweepDirection: sweep,
                 ..Default::default()
             };
-            let (inwards, outwards) = (D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE);
+            let outwards = D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE;
+            // Slimmer than a quarter of a circle.
+            let bend = |x1, y1, x2, y2, x3, y3| D2D1_BEZIER_SEGMENT {
+                point1: point(x1, y1),
+                point2: point(x2, y2),
+                point3: point(x3, y3),
+            };
+            const BEND: f32 = 0.45;
             let path = self.factory.CreatePathGeometry()?;
             let sink = path.Open()?;
             // The top edge is off the screen.
             sink.BeginFigure(point(left - side, -1.0), D2D1_FIGURE_BEGIN_FILLED);
             sink.AddLine(point(left - side, 0.0));
-            sink.AddArc(&arc(left, side, side, inwards));
+            sink.AddBezier(&bend(left - side * (1.0 - BEND), 0.0, left, drop * BEND, left, drop));
             sink.AddLine(point(left, bottom - round));
             sink.AddArc(&arc(left + round, bottom, round, outwards));
             sink.AddLine(point(right - round, bottom));
             sink.AddArc(&arc(right, bottom - round, round, outwards));
-            sink.AddLine(point(right, side));
-            sink.AddArc(&arc(right + side, 0.0, side, inwards));
+            sink.AddLine(point(right, drop));
+            sink.AddBezier(&bend(right, drop * BEND, right + side * (1.0 - BEND), 0.0, right + side, 0.0));
             sink.AddLine(point(right + side, -1.0));
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             sink.Close()?;
@@ -449,7 +500,10 @@ impl Renderer {
                     pet.paint(&mut canvas, middle, size, pose, mood, frame.dyed.then_some(frame.accent));
                 }
             }
-            None => led::paint_as(&mut canvas, middle, size, pose, frame.openness, frame.accent, frame.eye_style),
+            None => {
+                let color = self.eye_color(frame.eye_style, frame.accent);
+                led::paint(&mut canvas, middle, size, pose, frame.openness, color, frame.eye_style)
+            }
         }
     }
 
@@ -501,6 +555,27 @@ impl Renderer {
         size.height
     }
 
+    /// Classic eyes are white, or black on a light notch. Other lit eyes have the user's colour.
+    fn eye_color(&self, style: EyeStyle, accent: led::Color) -> led::Color {
+        let ink = self.palette.get().ink;
+        if style == EyeStyle::Pill {
+            [ink.r, ink.g, ink.b].map(|part| part * 255.0)
+        } else {
+            accent
+        }
+    }
+
+    /// Width of the resting notch around a short message.
+    pub fn message_width(&self, glyph: bool, text: &str, detail: &str, level: bool) -> f32 {
+        let glyph = if glyph { GLYPH } else { 0.0 };
+        let detail = match (level, detail) {
+            (true, _) => BAR.0 + BAR.1 + BAR.2 + PERCENT,
+            (_, "") => 0.0,
+            _ => 5.0 + self.measure(detail, &self.detail),
+        };
+        (2.0 * END + glyph + self.measure(text, &self.title) + detail).ceil().clamp(RESTING.0, LONGEST)
+    }
+
     pub fn text_width(&self, text: &str) -> f32 {
         self.measure(text, &self.caption)
     }
@@ -514,7 +589,8 @@ impl Renderer {
         }
         let place = |x: f32, y: f32| (x * self.scale, y * self.scale);
         let middle = place((left + right) / 2.0, (top + bottom) / 2.0);
-        let size = (bottom - top) / (led::HALF.1 * 2.0) * self.scale;
+        let half = if matches!(item.look, Look::Portrait(_)) { pet::HALF } else { led::HALF };
+        let size = (bottom - top) / (half.1 * 2.0) * self.scale;
         let mut canvas = self.surface.canvas();
         // The pixel in the corner is what is behind.
         let corner = (middle.1.max(0.0) as usize).min(self.surface.height - 1) * self.surface.width
@@ -522,7 +598,8 @@ impl Renderer {
         canvas.back = canvas.pixels[corner].to_be_bytes().map(f32::from);
         match item.look {
             Look::Eyes(style) => {
-                led::paint_as(&mut canvas, middle, size, Pose::default(), 0.0, settings.accent.rgb(), style)
+                let color = self.eye_color(style, settings.accent.rgb());
+                led::paint(&mut canvas, middle, size, Pose::default(), 0.0, color, style)
             }
             Look::Portrait(kind) => {
                 let mut portraits = self.portraits.borrow_mut();
@@ -537,9 +614,9 @@ impl Renderer {
             Look::Stage if settings.pet || settings.eyes => {
                 let middle = place((left + right) / 2.0, top + 16.0);
                 let look = if settings.pet { Look::Portrait(settings.kind) } else { Look::Eyes(settings.eye_style) };
-                let half = led::HALF.1;
-                let area =
-                    (middle.0 / self.scale - 25.0, top + 16.0 - half, middle.0 / self.scale + 25.0, top + 16.0 + half);
+                let half = if settings.pet { pet::HALF } else { led::HALF };
+                let (x, y) = (middle.0 / self.scale, top + 16.0);
+                let area = (x - half.0, y - half.1, x + half.0, y + half.1);
                 self.portrait(&Item { area, look, text: String::new(), action: None }, settings);
             }
             _ => {}
@@ -566,10 +643,10 @@ impl Renderer {
         let left = (area.0 + area.2 - width) / 2.0;
         unsafe {
             self.target.SetTransform(&Matrix3x2::translation(left, area.1 + gap));
-            let body = self.body(settings.shape, width, RESTING.1, settings.corners.radius(), 0.0)?;
+            let body = self.body(settings.shape, (width, RESTING.1), settings.corners.radius(), 0.0, 0.0)?;
             self.brush.SetColor(&colors.back);
             self.target.FillGeometry(&body, &self.brush, None);
-            let edge = self.body(settings.shape, width, RESTING.1, settings.corners.radius(), 0.75)?;
+            let edge = self.body(settings.shape, (width, RESTING.1), settings.corners.radius(), 0.75, 0.0)?;
             if settings.outline {
                 self.brush.SetColor(&colors.hover);
                 self.target.DrawGeometry(&edge, &self.brush, 1.5, None);
@@ -606,7 +683,7 @@ impl Renderer {
             let screen = D2D_RECT_F { left: area.0, top: area.1 - 0.5, right: area.2, bottom: area.3 + 8.0 };
             self.target.PushAxisAlignedClip(&screen, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             self.target.SetTransform(&Matrix3x2::translation(left, area.1 + gap));
-            let body = self.body(shape, width, height, 10.0, 0.5)?;
+            let body = self.body(shape, (width, height), 10.0, 0.5, 0.0)?;
             self.brush.SetColor(&BLACK);
             self.target.FillGeometry(&body, &self.brush, None);
             self.brush.SetColor(&p.muted);
@@ -730,7 +807,7 @@ impl Renderer {
         // A new text rises into place.
         let (resting, rise) = (resting * frame.fresh, (1.0 - frame.fresh) * 8.0);
         let (top, bottom) = (rise, height + rise);
-        let mut left = if frame.eyes.is_some() { 74.0 } else { 15.0 };
+        let mut left = if frame.eyes.is_some() { 74.0 } else { 13.0 };
         let mut right = width - 15.0;
         let centered = frame.layout == Rest::Center && frame.icon.is_empty() && frame.eyes.is_none();
         if let Some(battery) = frame.battery {
@@ -738,31 +815,20 @@ impl Renderer {
             let number = self.measure(&percent, &self.clock);
             if centered {
                 let all = self.measure(&frame.text, &self.clock) + if frame.text.is_empty() { 0.0 } else { 12.0 };
-                right = (width + all + number + 27.0) / 2.0;
-                left = right - all - number - 27.0;
+                right = (width + all + number + 26.3) / 2.0;
+                left = right - all - number - 26.3;
             }
             self.text(&percent, &self.percent, (right - number - 2.0, top, right, bottom), p.ink, resting);
-            right -= number + 27.0;
+            right -= number + 26.3;
             self.battery((right, height / 2.0 + rise), battery, resting);
             right -= 6.0;
         }
-        if !frame.icon.is_empty() {
-            self.text(frame.icon, &self.icon, (left, top, left + 20.0, bottom), p.ink, resting);
-            left += 26.0;
+        if frame.fact {
+            let format = if centered && frame.battery.is_none() { &self.small } else { &self.clock };
+            self.text(&frame.text, format, (left, top, right, bottom), p.ink, resting);
+        } else if resting > 0.0 {
+            self.message(width, height, rise, frame, resting);
         }
-        if let Some(level) = frame.level {
-            let (start, end, middle) = (left + 4.0, width - 56.0, height / 2.0 + rise);
-            let bar = |end, color| self.fill((start, middle - 2.0, end, middle + 2.0), 2.0, color, resting);
-            bar(end, p.hover);
-            bar(start + (end - start) * level.clamp(0.0, 1.0), self.tint(frame.accent));
-            left = end;
-        }
-        let format = match (frame.icon.is_empty() && frame.fact, centered && frame.battery.is_none()) {
-            (_, true) => &self.small,
-            (true, _) => &self.clock,
-            _ => &self.line,
-        };
-        self.text(&frame.text, format, (left, top, right, bottom), p.ink, resting);
         if panel > 0.0 {
             // Laid out for the full size, and kept centred while the notch grows into it.
             let shift = (width - WIDTH) / 2.0;
@@ -772,15 +838,64 @@ impl Renderer {
             self.items(tabs, shift, panel, frame.hover, frame.focus, frame.accent);
             let (slide, there) = frame.slide;
             if let Some(cover) = &frame.cover {
-                let _ = self.cover(cover, shift + slide, panel * there);
+                let (left, top, right, bottom) = COVER;
+                let area = (left + shift + slide, top, right + shift + slide, bottom);
+                let _ = self.cover(cover, area, 9.0, panel * there);
             }
             self.items(page, shift + slide, panel * there, inside(frame.hover), inside(frame.focus), frame.accent);
         }
     }
 
-    fn cover(&self, pixels: &[u32], shift: f32, alpha: f32) -> Result<()> {
-        let (left, top, right, bottom) = COVER;
-        let area = D2D_RECT_F { left: left + shift, top, right: right + shift, bottom };
+    /// A glyph or a cover, a text, and then a detail or a bar.
+    fn message(&self, width: f32, height: f32, rise: f32, frame: &Frame, alpha: f32) {
+        let p = self.palette.get();
+        let (top, bottom, middle) = (rise, height + rise, height / 2.0 + rise);
+        let glyph = !frame.icon.is_empty() || frame.art.is_some();
+        // A short one sits in the middle of a notch that is wider than it needs.
+        let all = self.message_width(glyph, &frame.text, &frame.detail, frame.level.is_some());
+        let mut left = END + ((width - all) / 2.0).max(0.0);
+        if let Some(art) = &frame.art {
+            let _ = self.cover(art, (left + 1.0, middle - 10.0, left + 21.0, middle + 10.0), 5.0, alpha);
+        } else if frame.icon.starts_with(|c| c >= '\u{1F000}') {
+            self.text(frame.icon, &self.sticker, (left - 3.0, top, left + 25.0, bottom), p.ink, alpha);
+        } else if glyph {
+            let color = match frame.icon {
+                panel::icon::LOW => rgb(255, 69, 58),
+                panel::icon::OFFLINE => p.muted,
+                _ => p.ink,
+            };
+            self.text(frame.icon, &self.icon, (left, top, left + 22.0, bottom), color, alpha);
+        }
+        if glyph {
+            left += GLYPH;
+        }
+        let end = width - END;
+        let bar = if frame.level.is_some() { BAR.0 + BAR.1 + BAR.2 + PERCENT } else { 0.0 };
+        let detail = if bar > 0.0 { 0.0 } else { self.measure(&frame.detail, &self.detail) };
+        // A long title leaves some room for the artist.
+        let room = (end - left - bar - if detail > 0.0 { 5.0 + detail.min(90.0) } else { 0.0 }).max(0.0);
+        let text = self.measure(&frame.text, &self.title).min(room);
+        self.text(&frame.text, &self.title, (left, top, left + text + 0.5, bottom), p.ink, alpha);
+        left += text;
+        if let Some(level) = frame.level {
+            let start = left + BAR.0;
+            let line = |end, color| self.fill((start, middle - 2.0, end, middle + 2.0), 2.0, color, alpha);
+            line(start + BAR.1, p.hover);
+            if level > 0.0 {
+                line(
+                    start + (BAR.1 * level.min(1.0)).max(4.0),
+                    if frame.icon == panel::icon::SILENT { p.muted } else { p.ink },
+                );
+            }
+            let area = (start + BAR.1 + BAR.2, top, width, bottom);
+            self.text(&frame.detail, &self.detail, area, p.ink, alpha);
+        } else if !frame.detail.is_empty() {
+            self.text(&frame.detail, &self.detail, (left + 5.0, top, end + 1.0, bottom), p.muted, alpha);
+        }
+    }
+
+    fn cover(&self, pixels: &[u32], (left, top, right, bottom): Area, round: f32, alpha: f32) -> Result<()> {
+        let area = D2D_RECT_F { left, top, right, bottom };
         let size = D2D_SIZE_U { width: COVER_SIZE, height: COVER_SIZE };
         if pixels.len() != (COVER_SIZE * COVER_SIZE) as usize {
             return Ok(());
@@ -794,7 +909,7 @@ impl Renderer {
             brush.SetTransform(&(Matrix3x2::scale(scale, scale) * Matrix3x2::translation(area.left, top)));
             brush.SetInterpolationMode(D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
             brush.SetOpacity(alpha);
-            self.target.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: area, radiusX: 9.0, radiusY: 9.0 }, &brush);
+            self.target.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: area, radiusX: round, radiusY: round }, &brush);
         }
         Ok(())
     }
@@ -806,10 +921,12 @@ impl Renderer {
             Battery { percent: 0..=20, .. } => rgb(255, 69, 58),
             _ => self.palette.get().ink,
         };
-        self.fill((x, y - 5.3, x + 19.0, y + 5.3), 3.0, color, alpha * 0.35);
-        let end = x + 19.0 * f32::from(battery.percent.clamp(20, 100)) / 100.0;
-        self.fill((x, y - 5.3, end, y + 5.3), 3.0, color, alpha);
-        self.fill((x + 20.0, y - 2.0, x + 21.3, y + 2.0), 0.7, color, alpha * 0.6);
+        // Lands on whole pixels at the usual scales.
+        let (top, bottom) = (y - 5.0, y + 5.67);
+        self.fill((x, top, x + 18.67, bottom), 3.0, color, alpha * 0.35);
+        let end = x + 18.67 * f32::from(battery.percent.clamp(20, 100)) / 100.0;
+        self.fill((x, top, end, bottom), 3.0, color, alpha);
+        self.fill((x + 19.6, y - 1.7, x + 20.9, y + 2.3), 0.7, color, alpha * 0.6);
     }
 
     fn measure(&self, text: &str, format: &IDWriteTextFormat) -> f32 {
@@ -971,6 +1088,13 @@ impl Renderer {
                 }
                 return;
             }
+            Look::Slider(level) => {
+                let (middle, knob) = ((top + bottom) / 2.0, panel::knob(area, level));
+                self.fill((area.0, middle - 2.0, area.2, middle + 2.0), 2.0, p.hover, alpha);
+                self.fill((area.0, middle - 2.0, knob, middle + 2.0), 2.0, p.ink, alpha);
+                let size = if hover { 7.0 } else { 6.0 };
+                return self.fill((knob - size, middle - size, knob + size, middle + size), size, p.ink, alpha);
+            }
             Look::Column(level) => {
                 self.fill(area, 4.0, p.button, alpha);
                 let filled = (bottom - top) * level.clamp(0.0, 1.0);
@@ -1058,6 +1182,8 @@ impl Renderer {
         let layout = unsafe { self.write.CreateTextLayout(&units, &self.edit, right - left, bottom - top)? };
         if lines {
             unsafe { layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)? };
+        } else {
+            unsafe { layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)? };
         }
         let (x, y, height) = caret_place(&layout, caret).unwrap_or_default();
         Ok((layout, left - (x + 2.0 - (right - left)).max(0.0), top - (y + height - (bottom - top)).max(0.0)))
@@ -1095,7 +1221,7 @@ impl Renderer {
                 format,
                 &D2D_RECT_F { left, top, right, bottom },
                 &self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
                 DWRITE_MEASURING_MODE_NATURAL,
             );
         }
@@ -1164,7 +1290,7 @@ fn resting_eyes(frame: &Frame) -> (f32, f32) {
 /// Middle of the eyes in the window, and how large they are.
 fn place_eyes(frame: &Frame, width: f32) -> ((f32, f32), f32) {
     let (big, open) = (frame.big_eyes, frame.openness);
-    let (x, y, scale) = (mix(46.0, width / 2.0, big), mix(25.0, 92.0, big), mix(1.0, 2.8, big));
+    let (x, y, scale) = (mix(46.0, width / 2.0, big), mix(25.0, 92.0, big), mix(1.0, 2.1, big));
     let rest = resting_eyes(frame);
     ((mix(rest.0, x, open) + shoulder(frame.shape), mix(rest.1, y, open)), mix(1.0, scale, open))
 }
@@ -1199,11 +1325,61 @@ fn window_palette(settings: &Settings, glass: bool) -> Palette {
     }
 }
 
+/// The typeface of the app. Letters it does not have come from the ones Windows has.
+const INTER: PCWSTR = w!("Inter");
+
+/// Inter comes with the app, so it looks the same on every PC. `None` if this Windows is too old for that.
+fn inter(factory: &IDWriteFactory) -> Option<IDWriteFontCollection> {
+    thread_local! {
+        static INTER: OnceCell<Option<IDWriteFontCollection>> = const { OnceCell::new() };
+    }
+    INTER.with(|inter| inter.get_or_init(|| load_inter(factory).ok()).clone())
+}
+
+fn load_inter(factory: &IDWriteFactory) -> Result<IDWriteFontCollection> {
+    const FILES: [&[u8]; 3] = [
+        include_bytes!("fonts/Inter-Regular.ttf"),
+        include_bytes!("fonts/Inter-Medium.ttf"),
+        include_bytes!("fonts/Inter-SemiBold.ttf"),
+    ];
+    unsafe {
+        let factory: IDWriteFactory5 = factory.cast()?;
+        // Stays registered for as long as the app runs, because the fonts are read when they are needed.
+        let loader = factory.CreateInMemoryFontFileLoader()?;
+        factory.RegisterFontFileLoader(&loader)?;
+        let set = factory.CreateFontSetBuilder()?;
+        for bytes in FILES {
+            let file =
+                loader.CreateInMemoryFontFileReference(&factory, bytes.as_ptr().cast(), bytes.len() as u32, None)?;
+            set.AddFontFile(&file)?;
+        }
+        factory.CreateFontCollectionFromFontSet(&set.CreateFontSet()?)?.cast()
+    }
+}
+
+/// Windows 11 has slimmer icons under the same numbers.
+fn icon_font(factory: &IDWriteFactory) -> PCWSTR {
+    let slim = w!("Segoe Fluent Icons");
+    let (mut fonts, mut index, mut found) = (None, 0, false.into());
+    unsafe {
+        if factory.GetSystemFontCollection(&mut fonts, false).is_ok() {
+            if let Some(fonts) = fonts {
+                let _ = fonts.FindFamilyName(slim, &mut index, &mut found);
+            }
+        }
+    }
+    if found.as_bool() {
+        slim
+    } else {
+        w!("Segoe MDL2 Assets")
+    }
+}
+
 fn medium(factory: &IDWriteFactory, size: f32) -> Result<IDWriteTextFormat> {
     unsafe {
         let format = factory.CreateTextFormat(
-            w!("Segoe UI Variable Text"),
-            None,
+            INTER,
+            inter(factory).as_ref(),
             DWRITE_FONT_WEIGHT_MEDIUM,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
@@ -1219,8 +1395,8 @@ fn medium(factory: &IDWriteFactory, size: f32) -> Result<IDWriteTextFormat> {
 fn regular(factory: &IDWriteFactory, size: f32) -> Result<IDWriteTextFormat> {
     unsafe {
         factory.CreateTextFormat(
-            w!("Segoe UI"),
-            None,
+            INTER,
+            inter(factory).as_ref(),
             DWRITE_FONT_WEIGHT_NORMAL,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
@@ -1232,9 +1408,10 @@ fn regular(factory: &IDWriteFactory, size: f32) -> Result<IDWriteTextFormat> {
 
 fn text_format(factory: &IDWriteFactory, font: PCWSTR, size: f32) -> Result<IDWriteTextFormat> {
     unsafe {
+        let own = font.as_wide() == INTER.as_wide();
         let format = factory.CreateTextFormat(
             font,
-            None,
+            if own { inter(factory) } else { None }.as_ref(),
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
