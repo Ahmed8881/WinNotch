@@ -1,0 +1,7 @@
+bin/
+obj/
+.vs/
+.claude/
+*.user
+# REA evidence of the third-party app: local only
+*-evidence.json
