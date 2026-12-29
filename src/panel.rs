@@ -7,7 +7,9 @@ pub type Area = (f32, f32, f32, f32);
 
 pub const WIDTH: f32 = 440.0;
 pub const HEIGHT: f32 = 240.0;
+/// Rows that fit above a button, and without one.
 pub const ROWS: usize = 4;
+pub const TALL_ROWS: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tab {
@@ -15,10 +17,16 @@ pub enum Tab {
     Media,
     Timer,
     Clipboard,
+    Settings,
 }
 
-const TABS: [(Tab, &str); 4] =
-    [(Tab::Home, "\u{E80F}"), (Tab::Media, icon::MEDIA), (Tab::Timer, icon::TIMER), (Tab::Clipboard, icon::COPY)];
+const TABS: [(Tab, &str); 5] = [
+    (Tab::Home, "\u{E80F}"),
+    (Tab::Media, icon::MEDIA),
+    (Tab::Timer, icon::TIMER),
+    (Tab::Clipboard, icon::COPY),
+    (Tab::Settings, "\u{E713}"),
+];
 
 /// Glyphs in the Segoe MDL2 Assets font.
 pub mod icon {
@@ -29,6 +37,7 @@ pub mod icon {
     pub const PLAY: &str = "\u{E768}";
     pub const PAUSE: &str = "\u{E769}";
     pub const NEXT: &str = "\u{E893}";
+    pub const ALERT: &str = "\u{E7BA}";
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,6 +48,19 @@ pub enum Action {
     Copy(usize),
     ClearClipboard,
     Media(Command),
+    Change(Setting),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Setting {
+    Visibility,
+    Eyes,
+    Accent,
+    Hover,
+    Fullscreen,
+    Autostart,
+    /// The rule for the program in front.
+    App,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,6 +73,8 @@ pub enum Look {
     /// The icon of the tab being shown.
     IconOn,
     Row,
+    /// The current value, at the right of a row.
+    Value,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,7 +93,8 @@ pub struct View<'a> {
     pub track: Option<&'a Track>,
     pub countdown: &'a str,
     pub clips: &'a [String],
-    /// Index of the first clip shown.
+    pub settings: &'a [(Setting, String, &'static str)],
+    /// Index of the first row shown.
     pub scroll: usize,
 }
 
@@ -112,16 +137,10 @@ pub fn items(view: &View) -> Vec<Item> {
         }
         Tab::Clipboard => {
             for (row, (index, text)) in view.clips.iter().enumerate().skip(view.scroll).take(ROWS).enumerate() {
-                let top = 48.0 + row as f32 * 36.0;
                 // Only the start is ever visible.
                 let line: String =
                     text.split_whitespace().flat_map(|word| [word, " "]).flat_map(str::chars).take(80).collect();
-                list.push(button(
-                    (16.0, top, WIDTH - 16.0, top + 32.0),
-                    Look::Row,
-                    line.trim_end(),
-                    Action::Copy(index),
-                ));
+                list.push(button(row_area(row), Look::Row, line.trim_end(), Action::Copy(index)));
             }
             list.push(button(
                 (WIDTH - 86.0, 196.0, WIDTH - 16.0, 226.0),
@@ -130,8 +149,20 @@ pub fn items(view: &View) -> Vec<Item> {
                 Action::ClearClipboard,
             ));
         }
+        Tab::Settings => {
+            for (row, (setting, name, value)) in view.settings.iter().skip(view.scroll).take(TALL_ROWS).enumerate() {
+                let area = row_area(row);
+                list.push(button(area, Look::Row, name, Action::Change(*setting)));
+                list.push(Item { area, look: Look::Value, text: (*value).into(), action: None });
+            }
+        }
     }
     list
+}
+
+fn row_area(row: usize) -> Area {
+    let top = 48.0 + row as f32 * 36.0;
+    (16.0, top, WIDTH - 16.0, top + 32.0)
 }
 
 /// Index of the clickable item at this point.
@@ -164,8 +195,20 @@ fn button(area: Area, look: Look, text: &str, action: Action) -> Item {
 mod tests {
     use super::*;
 
+    const SETTINGS: &[(Setting, String, &str)] = &[(Setting::Eyes, String::new(), "On")];
+
     fn view<'a>(tab: Tab, clips: &'a [String], track: Option<&'a Track>) -> View<'a> {
-        View { tab, eyes: true, time: "1:00", date: "today", track, countdown: "0:00", clips, scroll: 0 }
+        View {
+            tab,
+            eyes: true,
+            time: "1:00",
+            date: "today",
+            track,
+            countdown: "0:00",
+            clips,
+            settings: SETTINGS,
+            scroll: 0,
+        }
     }
 
     #[test]

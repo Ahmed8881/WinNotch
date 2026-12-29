@@ -1,15 +1,20 @@
 //! Small questions for Windows.
 
 use windows::{
-    core::PCWSTR,
+    core::{Owned, PCWSTR, PWSTR},
     Win32::{
         Foundation::*,
         Globalization::*,
         Graphics::Gdi::*,
-        System::SystemInformation::{GetLocalTime, GetTickCount64},
+        System::{
+            SystemInformation::{GetLocalTime, GetTickCount64},
+            Threading::*,
+        },
         UI::WindowsAndMessaging::*,
     },
 };
+
+use crate::visibility::Front;
 
 pub fn now() -> u64 {
     unsafe { GetTickCount64() }
@@ -46,30 +51,52 @@ pub fn pointer() -> Option<POINT> {
     unsafe { GetCursorPos(&mut point).ok().map(|()| point) }
 }
 
-/// True when another app fills the display the notch is on.
-pub fn fullscreen_app_over(notch: HWND) -> bool {
+/// What is in front, or `None` for the taskbar and the notch itself, which do not change the answer.
+pub fn front(notch: HWND) -> Option<Front> {
     unsafe {
         let app = GetForegroundWindow();
-        let monitor = MonitorFromWindow(notch, MONITOR_DEFAULTTOPRIMARY);
-        if app.is_invalid() || app == notch || MonitorFromWindow(app, MONITOR_DEFAULTTONEAREST) != monitor {
-            return false;
-        }
-        // A maximized window also covers the display when the taskbar auto-hides, but it keeps its caption.
-        if GetWindowLongW(app, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 {
-            return false;
+        if app.is_invalid() {
+            return Some(Front::Desktop);
         }
         let mut name = [0u16; 32];
         let length = GetClassNameW(app, &mut name) as usize;
-        if matches!(String::from_utf16_lossy(&name[..length]).as_str(), "Progman" | "WorkerW") {
-            return false;
+        match String::from_utf16_lossy(&name[..length]).as_str() {
+            "Progman" | "WorkerW" => return Some(Front::Desktop),
+            "Shell_TrayWnd" => return None,
+            _ if app == notch => return None,
+            _ => {}
+        }
+        let monitor = MonitorFromWindow(notch, MONITOR_DEFAULTTOPRIMARY);
+        if MonitorFromWindow(app, MONITOR_DEFAULTTONEAREST) != monitor {
+            return Some(Front::Window);
         }
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let mut rect = RECT::default();
-        GetMonitorInfoW(monitor, &mut info).as_bool()
+        let covered = GetMonitorInfoW(monitor, &mut info).as_bool()
             && GetWindowRect(app, &mut rect).is_ok()
             && rect.left <= info.rcMonitor.left
             && rect.top <= info.rcMonitor.top
             && rect.right >= info.rcMonitor.right
-            && rect.bottom >= info.rcMonitor.bottom
+            && rect.bottom >= info.rcMonitor.bottom;
+        // A maximized window also covers the display when the taskbar auto-hides, but it keeps its caption.
+        let caption = GetWindowLongW(app, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
+        Some(match () {
+            _ if covered && !caption => Front::Fullscreen,
+            _ if IsZoomed(app).as_bool() => Front::Maximized,
+            _ => Front::Window,
+        })
+    }
+}
+
+/// File name of the program in front, in lower case.
+pub fn front_program() -> Option<String> {
+    unsafe {
+        let mut id = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut id));
+        let process = Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?);
+        let (mut path, mut length) = ([0u16; 1024], 1024);
+        QueryFullProcessImageNameW(*process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut length).ok()?;
+        let path = String::from_utf16_lossy(&path[..length as usize]);
+        path.rsplit('\\').next().map(str::to_lowercase)
     }
 }

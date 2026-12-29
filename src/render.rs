@@ -23,6 +23,7 @@ use crate::{
 };
 
 const RESTING: (f32, f32) = (200.0, 32.0);
+const SMALL: (f32, f32) = (120.0, 6.0);
 const OPEN: (f32, f32) = (WIDTH, HEIGHT);
 /// Middle of the eyes while resting.
 const RESTING_EYES: (f32, f32) = (46.0, 16.0);
@@ -33,11 +34,13 @@ const WHITE: D2D1_COLOR_F = rgb(255, 255, 255);
 const GREY: D2D1_COLOR_F = rgb(170, 175, 185);
 const BUTTON: D2D1_COLOR_F = rgb(38, 38, 42);
 const HOVER: D2D1_COLOR_F = rgb(68, 68, 76);
-const LED: D2D1_COLOR_F = rgb(90, 220, 255);
 
 /// Everything on screen. Equal frames look the same, so the second is not drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
+    /// Rests as a thin bar instead of the usual size.
+    pub small: bool,
+    pub accent: led::Color,
     pub openness: f32,
     pub eyes: Option<Pose>,
     /// The home tab shows the eyes large; other tabs keep them small in the corner.
@@ -55,6 +58,7 @@ pub struct Renderer {
     brush: ID2D1SolidColorBrush,
     small: IDWriteTextFormat,
     row: IDWriteTextFormat,
+    value: IDWriteTextFormat,
     large: IDWriteTextFormat,
     icon: IDWriteTextFormat,
     surface: Surface,
@@ -81,11 +85,14 @@ impl Renderer {
             let surface = Surface::new((OPEN.0 * scale).ceil() as i32, (OPEN.1 * scale).ceil() as i32)?;
             let row = text_format(&write, w!("Segoe UI"), 13.0)?;
             row.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+            let value = text_format(&write, w!("Segoe UI"), 13.0)?;
+            value.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
             Ok(Self {
                 target,
                 brush,
                 small: text_format(&write, w!("Segoe UI"), 14.0)?,
                 row,
+                value,
                 large: text_format(&write, w!("Segoe UI"), 34.0)?,
                 icon: text_format(&write, w!("Segoe MDL2 Assets"), 14.0)?,
                 surface,
@@ -95,19 +102,20 @@ impl Renderer {
     }
 
     /// Size in pixels of the notch at this openness.
-    pub fn size(&self, openness: f32) -> SIZE {
+    pub fn size(&self, openness: f32, small: bool) -> SIZE {
+        let resting = if small { SMALL } else { RESTING };
         SIZE {
-            cx: (mix(RESTING.0, OPEN.0, openness) * self.scale).round() as i32,
-            cy: (mix(RESTING.1, OPEN.1, openness) * self.scale).round() as i32,
+            cx: (mix(resting.0, OPEN.0, openness) * self.scale).round() as i32,
+            cy: (mix(resting.1, OPEN.1, openness) * self.scale).round() as i32,
         }
     }
 
     /// `shown` is what is on screen now, if anything.
     pub fn draw(&self, window: HWND, center_x: i32, top: i32, frame: &Frame, shown: Option<&Frame>) -> Result<()> {
         if let (Some(pose), true) = (frame.eyes, shown.is_some_and(|shown| only_resting_eyes_moved(shown, frame))) {
-            return self.draw_resting_eyes(window, pose);
+            return self.draw_resting_eyes(window, pose, frame.accent);
         }
-        let size = self.size(frame.openness);
+        let size = self.size(frame.openness, frame.small);
         let (width, height) = (size.cx as f32 / self.scale, size.cy as f32 / self.scale);
         let all = RECT { left: 0, top: 0, right: size.cx, bottom: size.cy };
         unsafe {
@@ -123,14 +131,14 @@ impl Renderer {
             let (x, y, scale) = if frame.big_eyes { (width / 2.0, 92.0, 2.8) } else { (46.0, 25.0, 1.0) };
             let open = frame.openness;
             let middle = (mix(RESTING_EYES.0, x, open), mix(RESTING_EYES.1, y, open));
-            self.paint_eyes(middle, mix(1.0, scale, open), pose, open);
+            self.paint_eyes(middle, mix(1.0, scale, open), pose, open, frame.accent);
         }
         self.present(window, Some(POINT { x: center_x - size.cx / 2, y: top }), Some(size), all)
     }
 
     /// The eyes move far more often than anything else, so they get redrawn on their own.
-    fn draw_resting_eyes(&self, window: HWND, pose: Pose) -> Result<()> {
-        self.paint_eyes(RESTING_EYES, 1.0, pose, 0.0);
+    fn draw_resting_eyes(&self, window: HWND, pose: Pose, accent: led::Color) -> Result<()> {
+        self.paint_eyes(RESTING_EYES, 1.0, pose, 0.0, accent);
         let (x, y) = RESTING_EYES;
         let area = RECT {
             left: ((x - led::HALF.0) * self.scale).floor() as i32,
@@ -141,9 +149,9 @@ impl Renderer {
         self.present(window, None, None, area)
     }
 
-    fn paint_eyes(&self, (x, y): (f32, f32), size: f32, pose: Pose, happy: f32) {
+    fn paint_eyes(&self, (x, y): (f32, f32), size: f32, pose: Pose, happy: f32, accent: led::Color) {
         let mut canvas = self.surface.canvas();
-        led::paint(&mut canvas, (x * self.scale, y * self.scale), size * self.scale, pose, happy);
+        led::paint(&mut canvas, (x * self.scale, y * self.scale), size * self.scale, pose, happy, accent);
     }
 
     fn present(&self, window: HWND, position: Option<POINT>, size: Option<SIZE>, changed: RECT) -> Result<()> {
@@ -153,7 +161,7 @@ impl Renderer {
             AlphaFormat: AC_SRC_ALPHA as u8,
             ..Default::default()
         };
-        let resting = self.size(0.0);
+        let resting = self.size(0.0, false);
         let info = UPDATELAYEREDWINDOWINFO {
             cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
             pptDst: position.as_ref().map_or(std::ptr::null(), |p| p),
@@ -171,7 +179,8 @@ impl Renderer {
     fn contents(&self, width: f32, height: f32, frame: &Frame) {
         let open = frame.openness;
         // The resting text fades out in the first half of opening, the panel fades in after it.
-        let (resting, panel) = ((1.0 - open * 2.0).max(0.0), (open * 2.0 - 1.0).max(0.0));
+        let (resting, panel) =
+            (if frame.small { 0.0 } else { (1.0 - open * 2.0).max(0.0) }, (open * 2.0 - 1.0).max(0.0));
         let mut left = 12.0;
         if frame.eyes.is_some() {
             left = 78.0;
@@ -185,12 +194,12 @@ impl Renderer {
             // Laid out for the full size, and kept centred while the notch grows into it.
             let shift = (width - WIDTH) / 2.0;
             for (index, item) in frame.items.iter().enumerate() {
-                self.item(item, shift, frame.hover == Some(index), panel);
+                self.item(item, shift, frame.hover == Some(index), panel, frame.accent);
             }
         }
     }
 
-    fn item(&self, item: &Item, shift: f32, hover: bool, alpha: f32) {
+    fn item(&self, item: &Item, shift: f32, hover: bool, alpha: f32, accent: led::Color) {
         let (left, top, right, bottom) = item.area;
         let area = (left + shift, top, right + shift, bottom);
         let (format, color, back) = match item.look {
@@ -199,8 +208,9 @@ impl Renderer {
             Look::Muted => (&self.small, GREY, None),
             Look::Button => (&self.small, WHITE, Some(BUTTON)),
             Look::Icon => (&self.icon, WHITE, Some(BUTTON)),
-            Look::IconOn => (&self.icon, LED, Some(BUTTON)),
+            Look::IconOn => (&self.icon, tint(accent), Some(BUTTON)),
             Look::Row => (&self.row, WHITE, Some(BUTTON)),
+            Look::Value => (&self.value, GREY, None),
         };
         if let Some(back) = back {
             self.fill(area, 8.0, if hover { HOVER } else { back }, alpha);
@@ -316,6 +326,10 @@ fn text_format(factory: &IDWriteFactory, font: PCWSTR, size: f32) -> Result<IDWr
 
 const fn rgb(r: u8, g: u8, b: u8) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 }
+}
+
+fn tint([r, g, b]: led::Color) -> D2D1_COLOR_F {
+    rgb(r as u8, g as u8, b as u8)
 }
 
 fn mix(from: f32, to: f32, amount: f32) -> f32 {

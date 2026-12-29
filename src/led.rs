@@ -5,9 +5,8 @@
 
 use crate::eyes::Pose;
 
-type Color = [f32; 3];
+pub type Color = [f32; 3];
 const VISOR: Color = [16.0, 24.0, 32.0];
-const LED: Color = [90.0, 220.0, 255.0];
 
 /// Half the size of the visor, at scale 1.
 pub const HALF: (f32, f32) = (25.0, 11.0);
@@ -22,7 +21,7 @@ pub struct Canvas<'a> {
 /// `x` and `y` are the middle of the eyes in pixels and `scale` is pixels per unit.
 /// `happy` runs from 0 to 1 and raises the lower lids, leaving two arches.
 /// The visor must sit on black.
-pub fn paint(canvas: &mut Canvas, (x, y): (f32, f32), scale: f32, pose: Pose, happy: f32) {
+pub fn paint(canvas: &mut Canvas, (x, y): (f32, f32), scale: f32, pose: Pose, happy: f32, led: Color) {
     let height = canvas.pixels.len() / canvas.width;
     let (half_w, half_h) = (HALF.0 * scale, HALF.1 * scale);
     let eye_h = (6.5 * (1.0 - pose.lid)).max(0.7) * scale;
@@ -45,13 +44,13 @@ pub fn paint(canvas: &mut Canvas, (x, y): (f32, f32), scale: f32, pose: Pose, ha
             let distance = rounded(from_eye, dy - eye_y, eye_w, eye_h, radius);
             let glow = (1.0 - distance / (GLOW * scale)).clamp(0.0, 1.0);
             let light = coverage(distance).max(glow * glow * 0.4) * lid;
-            canvas.pixels[row * canvas.width + column] = blend(light, visor);
+            canvas.pixels[row * canvas.width + column] = blend(light, visor, led);
         }
     }
 }
 
-fn blend(light: f32, visor: f32) -> u32 {
-    (0..3).fold(0xFF, |pixel, i| pixel << 8 | ((VISOR[i] + (LED[i] - VISOR[i]) * light) * visor + 0.5) as u32)
+fn blend(light: f32, visor: f32, led: Color) -> u32 {
+    (0..3).fold(0xFF, |pixel, i| pixel << 8 | ((VISOR[i] + (led[i] - VISOR[i]) * light) * visor + 0.5) as u32)
 }
 
 /// How much of a pixel is inside a shape whose edge is `distance` away.
@@ -70,12 +69,13 @@ fn rounded(x: f32, y: f32, half_w: f32, half_h: f32, radius: f32) -> f32 {
 mod tests {
     use super::*;
 
+    const LED: Color = [90.0, 220.0, 255.0];
     const WIDTH: usize = 60;
     const BLACK: u32 = 0xFF00_0000;
 
     fn picture(pose: Pose, happy: f32) -> Vec<u32> {
         let mut pixels = vec![BLACK; WIDTH * 30];
-        paint(&mut Canvas { pixels: &mut pixels, width: WIDTH }, (30.0, 15.0), 1.0, pose, happy);
+        paint(&mut Canvas { pixels: &mut pixels, width: WIDTH }, (30.0, 15.0), 1.0, pose, happy, LED);
         pixels
     }
 
@@ -104,14 +104,14 @@ mod tests {
         let looking = Pose { x: 1.0, y: -1.0, lid: 0.0 };
         let mut pixels = picture(looking, 0.0);
         assert!(pixels[..WIDTH * 3].iter().all(|&p| p == BLACK));
-        paint(&mut Canvas { pixels: &mut pixels, width: WIDTH }, (30.0, 15.0), 1.0, Pose::default(), 0.0);
+        paint(&mut Canvas { pixels: &mut pixels, width: WIDTH }, (30.0, 15.0), 1.0, Pose::default(), 0.0, LED);
         assert_eq!(pixels, picture(Pose::default(), 0.0));
     }
 
     #[test]
     fn off_the_canvas_is_ignored() {
         let mut pixels = vec![BLACK; 100];
-        paint(&mut Canvas { pixels: &mut pixels, width: 10 }, (2.0, 2.0), 1.0, Pose::default(), 0.0);
-        paint(&mut Canvas { pixels: &mut pixels, width: 10 }, (-500.0, 900.0), 1.0, Pose::default(), 0.0);
+        paint(&mut Canvas { pixels: &mut pixels, width: 10 }, (2.0, 2.0), 1.0, Pose::default(), 0.0, LED);
+        paint(&mut Canvas { pixels: &mut pixels, width: 10 }, (-500.0, 900.0), 1.0, Pose::default(), 0.0, LED);
     }
 }

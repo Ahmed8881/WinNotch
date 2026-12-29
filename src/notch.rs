@@ -1,6 +1,5 @@
 //! Decides when the notch opens and closes, from pointer position and time only.
 
-pub const HOVER_DELAY_MS: u64 = 120;
 pub const LEAVE_GRACE_MS: u64 = 150;
 pub const ANIMATION_MS: u64 = 200;
 pub const FRAME_MS: u64 = 16;
@@ -15,6 +14,8 @@ pub enum Phase {
 }
 
 pub struct Notch {
+    /// How long to point at the notch before it opens. `None` leaves it closed.
+    pub hover_delay: Option<u64>,
     phase: Phase,
     phase_since: u64,
     /// How open the notch was when the phase began, so reversing does not jump.
@@ -25,7 +26,14 @@ pub struct Notch {
 
 impl Notch {
     pub fn new(now: u64) -> Self {
-        Self { phase: Phase::Resting, phase_since: now, opened_from: 0.0, inside: false, inside_since: now }
+        Self {
+            hover_delay: Some(120),
+            phase: Phase::Resting,
+            phase_since: now,
+            opened_from: 0.0,
+            inside: false,
+            inside_since: now,
+        }
     }
 
     pub fn phase(&self) -> Phase {
@@ -42,7 +50,7 @@ impl Notch {
         let next = match self.phase {
             _ if !can_show => Phase::Hidden,
             Phase::Hidden => Phase::Resting,
-            Phase::Resting if inside && held >= HOVER_DELAY_MS => Phase::Opening,
+            Phase::Resting if inside && self.hover_delay.is_some_and(|delay| held >= delay) => Phase::Opening,
             Phase::Opening | Phase::Open if !inside && held >= LEAVE_GRACE_MS => Phase::Closing,
             Phase::Opening if elapsed >= ANIMATION_MS => Phase::Open,
             Phase::Closing if inside => Phase::Opening,
@@ -72,7 +80,7 @@ impl Notch {
     pub fn next_wake(&self, now: u64) -> Option<u64> {
         match self.phase {
             Phase::Opening | Phase::Closing => Some(now + FRAME_MS),
-            Phase::Resting if self.inside => Some(self.inside_since + HOVER_DELAY_MS),
+            Phase::Resting if self.inside => self.hover_delay.map(|delay| self.inside_since + delay),
             Phase::Open if !self.inside => Some(self.inside_since + LEAVE_GRACE_MS),
             _ => None,
         }
@@ -130,6 +138,15 @@ mod tests {
         at(&mut n, 130, true);
         at(&mut n, 330, true);
         assert_eq!(n.next_wake(330), None);
+    }
+
+    #[test]
+    fn without_a_delay_hovering_does_nothing() {
+        let mut n = Notch::new(0);
+        n.hover_delay = None;
+        assert_eq!(at(&mut n, 0, true), Phase::Resting);
+        assert_eq!(at(&mut n, 9000, true), Phase::Resting);
+        assert_eq!(n.next_wake(9000), None);
     }
 
     #[test]

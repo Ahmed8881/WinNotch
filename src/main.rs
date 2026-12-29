@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod activity;
+mod autostart;
 mod clipboard;
 mod countdown;
 mod eyes;
@@ -11,8 +12,13 @@ mod panel;
 mod render;
 mod settings;
 mod system;
+mod tray;
+mod visibility;
 
-use std::{cell::RefCell, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    time::Duration,
+};
 
 use windows::{
     core::{w, Result},
@@ -29,7 +35,9 @@ use windows::{
             Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK},
             Controls::WM_MOUSELEAVE,
             HiDpi::*,
-            Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
+            Input::KeyboardAndMouse::{
+                RegisterHotKey, TrackMouseEvent, MOD_ALT, MOD_NOREPEAT, MOD_WIN, TME_LEAVE, TRACKMOUSEEVENT,
+            },
             WindowsAndMessaging::*,
         },
     },
@@ -40,16 +48,20 @@ use countdown::Countdown;
 use eyes::Eyes;
 use media::{Media, Track};
 use notch::{Notch, Phase};
-use panel::{icon, Action, Tab, View};
+use panel::{icon, Action, Setting, Tab, View};
 use render::{Frame, Renderer};
-use settings::Settings;
+use settings::{Choice, Settings};
+use visibility::{presence, Front, Presence};
 
 const WAKE: usize = 1;
 const WM_MEDIA_CHANGED: u32 = WM_APP + 1;
+const WM_TRAY: u32 = WM_APP + 2;
+const HOTKEY: i32 = 1;
 const NOTICE: Duration = Duration::from_secs(2);
 const ALERT: Duration = Duration::from_secs(10);
 const MENU_EYES: usize = 1;
 const MENU_QUIT: usize = 2;
+const MENU_OPEN: usize = 3;
 
 struct App {
     window: HWND,
@@ -69,12 +81,17 @@ struct App {
     scroll: usize,
     pointer: (f32, f32),
     inside: bool,
-    fullscreen: bool,
+    /// Opened by a click, the shortcut or the tray, so it opens and stays without hovering.
+    summoned: bool,
+    front: Front,
+    front_program: Option<String>,
+    autostart: bool,
     shown: Option<Frame>,
     front_hook: HWINEVENTHOOK,
 }
 
 thread_local! {
+    static TASKBAR_CREATED: Cell<u32> = const { Cell::new(u32::MAX) };
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
 
@@ -109,7 +126,10 @@ impl App {
             scroll: 0,
             pointer: (0.0, 0.0),
             inside: false,
-            fullscreen: false,
+            summoned: false,
+            front: Front::Window,
+            front_program: None,
+            autostart: autostart::is_on(),
             shown: None,
             front_hook: HWINEVENTHOOK::default(),
         };
@@ -126,7 +146,19 @@ impl App {
                 let _ = MessageBeep(MB_ICONEXCLAMATION);
             }
         }
-        self.notch.update(self.inside, !self.fullscreen, now);
+        let presence = presence(&self.settings, self.front, self.front_program.as_deref());
+        // Something short-lived, unlike a running timer or a playing song.
+        let event = self.activities.current(now).is_some_and(|activity| activity.expires.is_some());
+        let small = presence != Presence::Full && !(event && presence != Presence::Gone);
+        let visible = self.summoned || !small || presence == Presence::Small;
+        self.notch.hover_delay = if self.summoned { Some(0) } else { self.settings.hover.delay() };
+        let inside = self.inside || self.summoned;
+        // Closes smoothly before it goes away.
+        let busy = matches!(self.notch.phase(), Phase::Opening | Phase::Open | Phase::Closing);
+        self.notch.update(inside, visible || busy, now);
+        if !visible && self.notch.phase() == Phase::Resting {
+            self.notch.update(inside, false, now);
+        }
         if self.notch.phase() == Phase::Hidden {
             if self.shown.take().is_some() {
                 unsafe {
@@ -151,11 +183,13 @@ impl App {
         let openness = self.notch.openness(now);
         let mut wakes = vec![self.notch.next_wake(now), self.countdown.next_wake(now), self.activities.next_wake()];
         wakes.push(Some(now + until_minute));
-        let eyes = self.settings.eyes.then(|| {
-            let pose = self.eyes.update(self.pointer_from_center(openness), now);
+        // The thin bar has no room for them until it has grown.
+        let eyes = (self.settings.eyes && (!small || openness > 0.5)).then(|| {
+            let pose = self.eyes.update(self.pointer_from_center(openness, small), now);
             wakes.push(Some(self.eyes.next_wake(now)));
             pose
         });
+        let settings = if self.tab == Tab::Settings { self.setting_rows() } else { Vec::new() };
         let items = if openness > 0.0 {
             panel::items(&View {
                 tab: self.tab,
@@ -165,6 +199,7 @@ impl App {
                 track: self.track.as_ref(),
                 countdown: &self.countdown.text(now),
                 clips: self.clips.items(),
+                settings: &settings,
                 scroll: self.scroll,
             })
         } else {
@@ -172,7 +207,8 @@ impl App {
         };
         let hover = if self.inside { panel::hit(&items, self.pointer) } else { None };
 
-        let frame = Frame { openness, eyes, big_eyes: self.tab == Tab::Home, icon, text, items, hover };
+        let accent = self.settings.accent.rgb();
+        let frame = Frame { small, accent, openness, eyes, big_eyes: self.tab == Tab::Home, icon, text, items, hover };
         if self.shown.as_ref() != Some(&frame) {
             // A failed draw is tried again on the next wake.
             let drawn = self.renderer.draw(self.window, self.center_x, self.top, &frame, self.shown.as_ref()).is_ok();
@@ -205,6 +241,9 @@ impl App {
     }
 
     fn click(&mut self, at: (f32, f32)) {
+        if self.notch.phase() == Phase::Resting {
+            return self.summon();
+        }
         let action = self.shown.as_ref().and_then(|frame| {
             let ready = frame.openness == 1.0;
             panel::hit(&frame.items, at).filter(|_| ready).and_then(|index| frame.items[index].action)
@@ -219,6 +258,7 @@ impl App {
                 self.clips.clear();
                 self.scroll = 0;
             }
+            Action::Change(setting) => self.change(setting),
             Action::Copy(index) => {
                 let copied =
                     self.clips.items().get(index).is_some_and(|text| clipboard::write(self.window, text).is_ok());
@@ -231,7 +271,11 @@ impl App {
     }
 
     fn wheel(&mut self, up: bool) {
-        let last = self.clips.items().len().saturating_sub(panel::ROWS);
+        let last = match self.tab {
+            Tab::Clipboard => self.clips.items().len().saturating_sub(panel::ROWS),
+            Tab::Settings => self.setting_rows().len().saturating_sub(panel::TALL_ROWS),
+            _ => 0,
+        };
         self.scroll = if up { self.scroll.saturating_sub(1) } else { (self.scroll + 1).min(last) };
         self.wake();
     }
@@ -255,9 +299,9 @@ impl App {
         self.wake();
     }
 
-    fn pointer_from_center(&self, openness: f32) -> (f32, f32) {
+    fn pointer_from_center(&self, openness: f32, small: bool) -> (f32, f32) {
         let Some(point) = system::pointer() else { return (0.0, 0.0) };
-        let middle = self.top + self.renderer.size(openness).cy / 2;
+        let middle = self.top + self.renderer.size(openness, small).cy / 2;
         ((point.x - self.center_x) as f32 / self.scale, (point.y - middle) as f32 / self.scale)
     }
 
@@ -284,11 +328,15 @@ impl App {
 
     fn pointer_left(&mut self) {
         self.inside = false;
+        self.summoned = false;
         self.wake();
     }
 
     fn front_changed(&mut self) {
-        self.fullscreen = system::fullscreen_app_over(self.window);
+        self.front = system::front(self.window).unwrap_or(self.front);
+        self.front_program = system::front_program();
+        // Clicking into another app puts the notch away.
+        self.summoned = false;
         // Follow only the front app's own thread, so other apps moving about do not wake us.
         unsafe {
             if !self.front_hook.is_invalid() {
@@ -313,9 +361,9 @@ impl App {
     }
 
     fn front_moved(&mut self) {
-        let fullscreen = system::fullscreen_app_over(self.window);
-        if fullscreen != self.fullscreen {
-            self.fullscreen = fullscreen;
+        let front = system::front(self.window).unwrap_or(self.front);
+        if front != self.front {
+            self.front = front;
             self.wake();
         }
     }
@@ -333,13 +381,55 @@ impl App {
         self.wake();
     }
 
-    fn toggle_eyes(&mut self) {
-        self.settings.eyes = !self.settings.eyes;
-        self.eyes = Eyes::new(system::now());
-        if let Err(error) = self.settings.save() {
-            warn(&format!("The change works now but could not be saved: {error}"));
-        }
+    /// Opens the notch, or closes it when it was opened this way.
+    fn summon(&mut self) {
+        self.summoned = !self.summoned;
         self.wake();
+    }
+
+    fn setting_rows(&self) -> Vec<(Setting, String, &'static str)> {
+        let settings = &self.settings;
+        let mut rows = vec![
+            (Setting::Visibility, "Show the notch".into(), settings.visibility.label()),
+            (Setting::Eyes, "Robotic eyes".into(), settings.eyes.label()),
+            (Setting::Accent, "Colour".into(), settings.accent.label()),
+            (Setting::Hover, "Open with".into(), settings.hover.label()),
+            (Setting::Fullscreen, "Hide in fullscreen".into(), settings.hide_in_fullscreen.label()),
+            (Setting::Autostart, "Start with Windows".into(), self.autostart.label()),
+        ];
+        if let Some(program) = &self.front_program {
+            rows.push((Setting::App, format!("In {program}"), settings.rule(program).label()));
+        }
+        rows
+    }
+
+    fn change(&mut self, setting: Setting) {
+        let settings = &mut self.settings;
+        match setting {
+            Setting::Visibility => settings.visibility = settings.visibility.next(),
+            Setting::Eyes => {
+                settings.eyes = !settings.eyes;
+                self.eyes = Eyes::new(system::now());
+            }
+            Setting::Accent => settings.accent = settings.accent.next(),
+            Setting::Hover => settings.hover = settings.hover.next(),
+            Setting::Fullscreen => settings.hide_in_fullscreen = !settings.hide_in_fullscreen,
+            Setting::Autostart => {
+                if autostart::set(!self.autostart).is_err() {
+                    self.show("settings", icon::ALERT, "Windows refused", Priority::Notice, Some(NOTICE));
+                }
+                self.autostart = autostart::is_on();
+                return;
+            }
+            Setting::App => {
+                if let Some(program) = &self.front_program {
+                    settings.set_rule(program, settings.rule(program).next());
+                }
+            }
+        }
+        if self.settings.save().is_err() {
+            self.show("settings", icon::ALERT, "Could not save", Priority::Notice, Some(ALERT));
+        }
     }
 }
 
@@ -362,6 +452,7 @@ fn show_menu(window: HWND) {
     let choice = unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let checked = if eyes { MF_CHECKED } else { MF_UNCHECKED };
+        let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN, w!("Open the notch\tWin+Alt+N"));
         let _ = AppendMenuW(menu, MF_STRING | checked, MENU_EYES, w!("Robotic eyes"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit WinNotch"));
@@ -373,7 +464,11 @@ fn show_menu(window: HWND) {
         choice.0 as usize
     };
     match choice {
-        MENU_EYES => with_app(App::toggle_eyes),
+        MENU_OPEN => with_app(App::summon),
+        MENU_EYES => with_app(|app| {
+            app.change(Setting::Eyes);
+            app.wake();
+        }),
         MENU_QUIT => unsafe {
             let _ = DestroyWindow(window);
         },
@@ -408,10 +503,21 @@ extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam
         WM_DISPLAYCHANGE | WM_DPICHANGED => with_app(App::display_changed),
         WM_TIMECHANGE => with_app(App::wake),
         WM_RBUTTONUP => show_menu(window),
+        WM_HOTKEY => with_app(App::summon),
+        WM_TRAY => match lparam.0 as u32 {
+            WM_LBUTTONUP => with_app(App::summon),
+            WM_RBUTTONUP => show_menu(window),
+            _ => {}
+        },
         WM_DESTROY => unsafe {
             let _ = RemoveClipboardFormatListener(window);
+            tray::remove(window);
             PostQuitMessage(0);
         },
+        // Explorer restarted, and forgot the icon.
+        _ if message == TASKBAR_CREATED.get() => {
+            let _ = tray::add(window, WM_TRAY);
+        }
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
     LRESULT(0)
@@ -461,6 +567,11 @@ fn run() -> Result<()> {
         let app = App::new(window)?;
         APP.with(|slot| *slot.borrow_mut() = Some(app));
         AddClipboardFormatListener(window)?;
+        TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
+        // Fails when signing in before the taskbar exists; TaskbarCreated tries again.
+        let _ = tray::add(window, WM_TRAY);
+        // Another app may own the shortcut; the tray icon still works.
+        let _ = RegisterHotKey(Some(window), HOTKEY, MOD_WIN | MOD_ALT | MOD_NOREPEAT, u32::from(b'N'));
         SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_FOREGROUND,
