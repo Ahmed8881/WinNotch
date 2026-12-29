@@ -2,7 +2,7 @@
 //!
 //! Software Direct2D keeps memory low: a GPU device costs far more than these few pixels need.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use windows::{
     core::{w, Result, PCWSTR},
@@ -22,8 +22,8 @@ use crate::{
     eyes::Pose,
     led,
     panel::{Area, Item, Look, HEIGHT, WIDTH},
-    pet::{self, Mood},
-    settings::{EyeStyle, Shape, Theme},
+    pet::{Mood, Pet},
+    settings::{EyeStyle, Kind, Shape, Theme},
 };
 
 pub const RESTING: (f32, f32) = (200.0, 32.0);
@@ -70,7 +70,18 @@ const fn palette(theme: Theme) -> Palette {
         Theme::Black => dark,
         Theme::Midnight => Palette { back: rgb(10, 18, 40), button: rgb(28, 40, 72), hover: rgb(48, 64, 106), ..dark },
         Theme::Ember => Palette { back: rgb(38, 16, 6), button: rgb(70, 36, 20), hover: rgb(104, 58, 34), ..dark },
+        Theme::Forest => Palette { back: rgb(8, 28, 20), button: rgb(24, 54, 42), hover: rgb(42, 82, 66), ..dark },
+        Theme::Violet => Palette { back: rgb(26, 14, 44), button: rgb(52, 34, 80), hover: rgb(80, 56, 116), ..dark },
+        Theme::Rose => Palette { back: rgb(44, 14, 28), button: rgb(78, 34, 54), hover: rgb(114, 56, 82), ..dark },
         Theme::Light => light,
+        Theme::Silver => Palette {
+            back: rgb(205, 210, 218),
+            button: rgb(188, 194, 204),
+            hover: rgb(168, 175, 187),
+            muted: rgb(66, 71, 82),
+            accent: 0.38,
+            ..light
+        },
         Theme::Ivory => Palette {
             back: rgb(250, 244, 230),
             button: rgb(235, 226, 206),
@@ -89,6 +100,17 @@ const fn palette(theme: Theme) -> Palette {
     }
 }
 
+/// How the edge is lit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Glow {
+    /// All of it, this bright.
+    All(f32),
+    /// Around a place from 0 (left) to 1 (right).
+    At(f32),
+    /// The same, and another one coming the other way.
+    Two(f32),
+}
+
 /// Everything on screen. Equal frames look the same, so the second is not drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
@@ -103,9 +125,10 @@ pub struct Frame {
     pub corners: f32,
     pub eye_style: EyeStyle,
     /// Shown instead of the eyes.
-    pub pet: Option<Mood>,
-    /// A lit edge: all of it, or around a place from 0 (left) to 1 (right).
-    pub edge: Option<Option<f32>>,
+    pub pet: Option<(Mood, Kind)>,
+    /// Give the pet the user's colour.
+    pub dyed: bool,
+    pub edge: Option<Glow>,
     pub openness: f32,
     pub eyes: Option<Pose>,
     /// The home tab shows the eyes large; other tabs keep them small in the corner.
@@ -139,6 +162,8 @@ pub struct Renderer {
     surface: Surface,
     scale: f32,
     palette: Cell<Palette>,
+    /// The pet shown last.
+    pet: RefCell<Option<Pet>>,
 }
 
 impl Renderer {
@@ -187,6 +212,7 @@ impl Renderer {
                 surface,
                 scale,
                 palette: Cell::new(palette(Theme::Black)),
+                pet: RefCell::new(None),
             })
         }
     }
@@ -224,8 +250,15 @@ impl Renderer {
                 self.brush.SetColor(&self.palette.get().hover);
                 self.target.DrawRoundedRectangle(&shape, &self.brush, 1.5, None);
             }
-            if let Some(place) = frame.edge {
-                self.edge((0.0, -above, width, height), radius, place, frame.accent)?;
+            let around = (0.0, -above, width, height);
+            match frame.edge {
+                Some(Glow::All(bright)) => self.edge(around, radius, None, bright, frame.accent)?,
+                Some(Glow::At(place)) => self.edge(around, radius, Some(place), 1.0, frame.accent)?,
+                Some(Glow::Two(place)) => {
+                    self.edge(around, radius, Some(place), 1.0, frame.accent)?;
+                    self.edge(around, radius, Some(1.0 - place), 1.0, frame.accent)?;
+                }
+                None => {}
             }
             self.target.EndDraw(None, None)?;
         }
@@ -257,7 +290,15 @@ impl Renderer {
         canvas.back = [a, r * a, g * a, b * a].map(|part| part * 255.0);
         let (middle, size) = ((x * self.scale, y * self.scale), size * self.scale);
         match frame.pet {
-            Some(mood) => pet::paint(&mut canvas, middle, size, pose, mood, frame.accent),
+            Some((mood, kind)) => {
+                let mut pet = self.pet.borrow_mut();
+                if pet.as_ref().is_none_or(|pet| pet.kind != kind) {
+                    *pet = Pet::load(kind).ok();
+                }
+                if let Some(pet) = pet.as_ref() {
+                    pet.paint(&mut canvas, middle, size, pose, mood, frame.dyed.then_some(frame.accent));
+                }
+            }
             None => led::paint_as(&mut canvas, middle, size, pose, frame.openness, frame.accent, frame.eye_style),
         }
     }
@@ -313,11 +354,12 @@ impl Renderer {
         (left, top, right, bottom): Area,
         radius: f32,
         place: Option<f32>,
+        bright: f32,
         accent: led::Color,
     ) -> Result<()> {
         const REACH: f32 = 90.0;
         let shape = outline_shape((left, top, right, bottom), radius);
-        let color = self.tint(accent);
+        let color = D2D1_COLOR_F { a: bright, ..self.tint(accent) };
         unsafe {
             let Some(place) = place else {
                 self.brush.SetColor(&color);
@@ -478,6 +520,21 @@ impl Renderer {
                 let filled = (bottom - top) * level.clamp(0.0, 1.0);
                 if filled >= 8.0 {
                     self.fill((area.0, bottom - filled, area.2, bottom), 4.0, self.tint(accent), alpha);
+                }
+                return;
+            }
+            Look::Dial(hours, minutes) => {
+                let (x, y) = ((area.0 + area.2) / 2.0, (top + bottom) / 2.0);
+                let radius = (bottom - top) / 2.0;
+                self.fill(area, radius, p.button, alpha);
+                for (turn, length, width, color) in [(hours, 0.5, 3.0, p.ink), (minutes, 0.78, 2.0, self.tint(accent))]
+                {
+                    let (sin, cos) = (turn * std::f32::consts::TAU).sin_cos();
+                    let end = point(x + sin * radius * length, y - cos * radius * length);
+                    unsafe {
+                        self.brush.SetColor(&D2D1_COLOR_F { a: alpha * color.a, ..color });
+                        self.target.DrawLine(point(x, y), end, &self.brush, width, None);
+                    }
                 }
                 return;
             }
