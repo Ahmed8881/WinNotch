@@ -11,7 +11,7 @@ homepage = "https://ahmed8881.github.io/WinNotch/"
 qrcodegen = "1.8"
 serde_json = { version = "1", default-features = false, features = ["std"] }
 # The `implement` macro in `windows` needs it by name.
-windows-core = "0.61"
+windows-core = "0.101"
 # Points, as Direct2D wants them.
 windows-numerics = "0.2"
 
