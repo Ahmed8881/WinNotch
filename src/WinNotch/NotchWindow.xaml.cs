@@ -27,7 +27,7 @@ public partial class NotchWindow : Window
     {
         InitializeComponent();
         _clipboard = new ClipboardTool(_activities);
-        _tools = [new HomeTool(), new TimerTool(_activities), _clipboard];
+        _tools = [new HomeTool(), new MediaTool(_activities), new TimerTool(_activities), _clipboard];
         foreach (var tool in _tools)
         {
             var tab = new Button { Content = tool.Icon, FontFamily = new FontFamily("Segoe MDL2 Assets"), ToolTip = tool.Name };
