@@ -234,6 +234,35 @@ impl Renderer {
             Look::RowIcon => {
                 return self.text(&item.text, &self.icon, (area.2 - 32.0, top, area.2, bottom), GREY, alpha)
             }
+            Look::Line => {
+                self.fill(area, 8.0, BUTTON, alpha);
+                (&self.row, WHITE, None)
+            }
+            Look::Name => (&self.row, WHITE, None),
+            Look::Small => return self.text(&item.text, &self.value_center, area, GREY, alpha),
+            Look::Day { selected, today, marked } => {
+                let color = if selected {
+                    BLACK
+                } else if today {
+                    tint(accent)
+                } else {
+                    WHITE
+                };
+                if selected || hover {
+                    self.fill(area, 6.0, if selected { tint(accent) } else { HOVER }, alpha);
+                }
+                if marked {
+                    let middle = (area.0 + area.2) / 2.0;
+                    self.fill((middle - 1.5, bottom - 4.0, middle + 1.5, bottom - 1.0), 1.5, color, alpha);
+                }
+                return self.text(
+                    &item.text,
+                    &self.value_center,
+                    (area.0, top - 2.0, area.2, bottom - 2.0),
+                    color,
+                    alpha,
+                );
+            }
             Look::Tile => {
                 self.fill(area, 10.0, if hover { HOVER } else { BUTTON }, alpha);
                 return self.text(

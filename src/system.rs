@@ -1,7 +1,7 @@
 //! Small questions for Windows.
 
 use windows::{
-    core::{Owned, HSTRING, PCWSTR, PWSTR},
+    core::{w, Owned, HSTRING, PCWSTR, PWSTR},
     Win32::{
         Foundation::*,
         Globalization::*,
@@ -14,7 +14,7 @@ use windows::{
     },
 };
 
-use crate::visibility::Front;
+use crate::{dates, visibility::Front};
 
 pub fn now() -> u64 {
     unsafe { GetTickCount64() }
@@ -38,6 +38,25 @@ pub fn clock() -> (String, String, u64) {
         let date = text(&buffer, length);
         let left = 60_000 - u64::from(local.wSecond) * 1000 - u64::from(local.wMilliseconds).min(999);
         (time, date, left)
+    }
+}
+
+/// Local time in minutes since 1970.
+pub fn local_minutes() -> i64 {
+    let now = unsafe { GetLocalTime() };
+    let day = dates::from_civil(now.wYear.into(), now.wMonth.into(), now.wDay.into());
+    day * 24 * 60 + i64::from(now.wHour) * 60 + i64::from(now.wMinute)
+}
+
+/// Such as "Tue 6:52 PM".
+pub fn day_and_time(at: &SYSTEMTIME) -> String {
+    let (mut day, mut time) = ([0u16; 32], [0u16; 32]);
+    let none = PCWSTR::null();
+    unsafe {
+        let length = GetDateFormatEx(none, Default::default(), Some(at), w!("ddd"), Some(&mut day), none);
+        let day = text(&day, length);
+        let length = GetTimeFormatEx(none, TIME_NOSECONDS, Some(at), none, Some(&mut time));
+        format!("{day} {}", text(&time, length))
     }
 }
 

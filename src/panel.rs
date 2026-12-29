@@ -1,11 +1,13 @@
 //! What the open notch contains, as a flat list the renderer draws and clicks are matched against.
 
 use crate::{
+    calendar, clocks,
     editor::Editor,
     links,
     media::{Command, Track},
     notes,
     settings::Alert,
+    shelf, units,
 };
 
 /// Left, top, right, bottom, at 100% scale.
@@ -27,6 +29,10 @@ pub enum Tab {
     Settings,
     Notes,
     Links,
+    Shelf,
+    Calendar,
+    Clocks,
+    Units,
 }
 
 const TABS: [(Tab, &str); 6] = [
@@ -39,7 +45,14 @@ const TABS: [(Tab, &str); 6] = [
 ];
 
 /// Everything reached from the tools page.
-const TOOLS: &[(Tab, &str, &str)] = &[(Tab::Notes, "\u{E70B}", "Notes"), (Tab::Links, "\u{E71B}", "Links")];
+const TOOLS: &[(Tab, &str, &str)] = &[
+    (Tab::Notes, "\u{E70B}", "Notes"),
+    (Tab::Calendar, icon::CALENDAR, "Calendar"),
+    (Tab::Shelf, "\u{E8B7}", "Shelf"),
+    (Tab::Links, "\u{E71B}", "Links"),
+    (Tab::Clocks, "\u{E909}", "Clocks"),
+    (Tab::Units, "\u{E8EF}", "Units"),
+];
 
 /// Glyphs in the Segoe MDL2 Assets font.
 pub mod icon {
@@ -50,6 +63,10 @@ pub mod icon {
     pub const PLAY: &str = "\u{E768}";
     pub const PAUSE: &str = "\u{E769}";
     pub const NEXT: &str = "\u{E893}";
+    pub const CALENDAR: &str = "\u{E787}";
+    pub const BACK: &str = "\u{E76B}";
+    pub const FORWARD: &str = "\u{E76C}";
+    pub const CHECK: &str = "\u{E73E}";
     pub const PIN: &str = "\u{E718}";
     pub const CLOSE: &str = "\u{E711}";
     pub const ALERT: &str = "\u{E7BA}";
@@ -76,6 +93,10 @@ pub enum Action {
     Type,
     Note(notes::Act),
     Link(links::Act),
+    Shelf(shelf::Act),
+    Calendar(calendar::Act),
+    Clock(clocks::Act),
+    Unit(units::Act),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,6 +126,17 @@ pub enum Look {
     Value,
     /// An icon at the right of a row.
     RowIcon,
+    /// A row that is not a button.
+    Line,
+    /// Plain text at the left.
+    Name,
+    Small,
+    /// A date in the month view.
+    Day {
+        selected: bool,
+        today: bool,
+        marked: bool,
+    },
     /// A large button with room for a glyph above its name.
     Tile,
     Glyph,
@@ -199,14 +231,14 @@ pub fn items(view: &View) -> Vec<Item> {
         }
         Tab::Tools => {
             for (index, (tab, icon, name)) in TOOLS.iter().enumerate() {
-                let (left, top) = (16.0 + (index % 4) as f32 * 103.0, 48.0 + (index / 4) as f32 * 62.0);
-                list.push(button((left, top, left + 97.0, top + 56.0), Look::Tile, name, Action::Open(*tab)));
-                let area = (left, top + 4.0, left + 97.0, top + 32.0);
+                let (left, top) = (16.0 + (index % 5) as f32 * 83.0, 48.0 + (index / 5) as f32 * 62.0);
+                list.push(button((left, top, left + 76.0, top + 56.0), Look::Tile, name, Action::Open(*tab)));
+                let area = (left, top + 4.0, left + 76.0, top + 32.0);
                 list.push(Item { area, look: Look::Glyph, text: (*icon).into(), action: None });
             }
         }
         // Drawn by the tool itself.
-        Tab::Notes | Tab::Links => {}
+        Tab::Notes | Tab::Links | Tab::Shelf | Tab::Calendar | Tab::Clocks | Tab::Units => {}
     }
     list
 }

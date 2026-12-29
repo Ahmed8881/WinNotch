@@ -3,8 +3,11 @@
 mod activity;
 mod autostart;
 mod battery;
+mod calendar;
 mod clipboard;
+mod clocks;
 mod countdown;
+mod dates;
 mod editor;
 mod eyes;
 mod led;
@@ -15,10 +18,12 @@ mod notes;
 mod panel;
 mod render;
 mod settings;
+mod shelf;
 mod signals;
 mod store;
 mod system;
 mod tray;
+mod units;
 mod visibility;
 
 use std::{
@@ -36,6 +41,7 @@ use windows::{
             DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener},
             Diagnostics::Debug::MessageBeep,
             LibraryLoader::GetModuleHandleW,
+            Ole::OleInitialize,
             Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING},
             SystemServices::*,
             Threading::CreateMutexW,
@@ -48,6 +54,7 @@ use windows::{
                 RegisterHotKey, TrackMouseEvent, MOD_ALT, MOD_NOREPEAT, MOD_WIN, TME_LEAVE, TRACKMOUSEEVENT,
                 VIRTUAL_KEY, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_UP,
             },
+            Shell::{DragAcceptFiles, HDROP},
             WindowsAndMessaging::*,
         },
     },
@@ -55,6 +62,8 @@ use windows::{
 
 use activity::{Activities, Activity, Priority};
 use battery::{Battery, Change};
+use calendar::Calendar;
+use clocks::Clocks;
 use countdown::Countdown;
 use editor::{Editor, Step};
 use eyes::Eyes;
@@ -65,7 +74,9 @@ use notes::Notes;
 use panel::{icon, Action, Setting, Tab, View};
 use render::{Frame, Renderer};
 use settings::{Alert, Choice, Settings};
+use shelf::Shelf;
 use signals::Signal;
+use units::Units;
 use visibility::{presence, Front, Presence};
 
 const WAKE: usize = 1;
@@ -96,6 +107,12 @@ struct App {
     clips: clipboard::History,
     notes: Notes,
     links: Links,
+    shelf: Shelf,
+    calendar: Calendar,
+    clocks: Clocks,
+    units: Units,
+    /// Where the mouse button went down.
+    pressed: Option<(f32, f32)>,
     /// The keyboard goes to the notch, which stays open meanwhile.
     typing: bool,
     /// Had the keyboard before.
@@ -152,6 +169,11 @@ impl App {
             clips: clipboard::History::default(),
             notes: Notes::load(),
             links: Links::load(),
+            shelf: Shelf::load(),
+            calendar: Calendar::load(system::local_minutes()),
+            clocks: Clocks::load(),
+            units: Units::default(),
+            pressed: None,
             typing: false,
             typed_from: HWND::default(),
             save_at: None,
@@ -182,6 +204,13 @@ impl App {
                 let _ = MessageBeep(MB_ICONEXCLAMATION);
             }
         }
+        let minute = system::local_minutes();
+        for title in self.calendar.due(minute) {
+            self.show("calendar", icon::CALENDAR, &title, Priority::Alert, Some(ALERT));
+            unsafe {
+                let _ = MessageBeep(MB_ICONASTERISK);
+            }
+        }
         let presence = presence(&self.settings, self.front, self.front_program.as_deref());
         // Something short-lived, unlike a running timer or a playing song.
         let event = self.activities.current(now).is_some_and(|activity| activity.expires.is_some());
@@ -205,7 +234,12 @@ impl App {
                 }
             }
             // A timer still has to go off while the notch is out of sight.
-            self.sleep_until([self.countdown.ends_at(), self.save_at].into_iter().flatten().min(), now);
+            // At most an hour, because the clock may be changed meanwhile.
+            let reminder = self.calendar.next_reminder().map(|at| {
+                let left = system::clock().2 + (at - minute - 1).clamp(0, 60) as u64 * 60_000;
+                now + left
+            });
+            self.sleep_until([self.countdown.ends_at(), self.save_at, reminder].into_iter().flatten().min(), now);
             return;
         }
 
@@ -244,6 +278,10 @@ impl App {
             items.extend(match self.tab {
                 Tab::Notes => self.notes.items(self.scroll, self.typing),
                 Tab::Links => self.links.items(self.scroll, self.typing),
+                Tab::Shelf => self.shelf.items(self.scroll),
+                Tab::Calendar => self.calendar.items(minute.div_euclid(24 * 60), self.typing),
+                Tab::Clocks => self.clocks.items(self.scroll),
+                Tab::Units => self.units.items(self.typing),
                 _ => Vec::new(),
             });
             items
@@ -349,6 +387,9 @@ impl App {
             Action::Open(tab) => {
                 self.stop_typing();
                 (self.tab, self.scroll) = (tab, 0);
+                if tab == Tab::Calendar {
+                    self.calendar.show_today(system::local_minutes());
+                }
             }
             Action::Type => {
                 self.start_typing();
@@ -370,6 +411,28 @@ impl App {
                 }
             }
             Action::Link(act) => self.link(act),
+            Action::Shelf(shelf::Act::Open(index)) => {
+                if let Some(path) = self.shelf.path(index) {
+                    system::open(&path.to_string_lossy());
+                }
+            }
+            Action::Shelf(act) => {
+                self.scroll = 0;
+                let saved = self.shelf.act(act);
+                self.report_save(saved);
+            }
+            Action::Calendar(act) => {
+                let saved = self.calendar.act(act);
+                self.report_save(saved);
+            }
+            Action::Clock(act) => {
+                if !matches!(act, clocks::Act::Toggle(_)) {
+                    self.scroll = 0;
+                }
+                let saved = self.clocks.act(act);
+                self.report_save(saved);
+            }
+            Action::Unit(act) => self.units.act(act),
             Action::StartTimer(minutes) => self.countdown.start(minutes, system::now()),
             Action::CancelTimer => self.countdown.cancel(),
             Action::Media(command) => self.media.send(command),
@@ -389,12 +452,37 @@ impl App {
         self.wake();
     }
 
+    fn dropped(&mut self, files: Vec<std::path::PathBuf>) {
+        self.stop_typing();
+        let saved = self.shelf.add(files);
+        (self.tab, self.scroll) = (Tab::Shelf, 0);
+        self.show("shelf", icon::PIN, "Kept", Priority::Notice, Some(NOTICE));
+        self.report_save(saved);
+        self.wake();
+    }
+
+    /// The shelf file being pulled away, once the pointer has moved enough to mean it.
+    fn dragged(&mut self, at: (f32, f32)) -> Option<std::path::PathBuf> {
+        let from = self.pressed?;
+        if (at.0 - from.0).hypot(at.1 - from.1) < 6.0 {
+            return None;
+        }
+        self.pressed = None;
+        let items = &self.shown.as_ref()?.items;
+        match items[panel::hit(items, from)?].action {
+            Some(Action::Shelf(shelf::Act::Open(index))) => self.shelf.path(index).map(Into::into),
+            _ => None,
+        }
+    }
+
     fn wheel(&mut self, up: bool) {
         let last = match self.tab {
             Tab::Clipboard => self.clips.items().len().saturating_sub(panel::ROWS),
             Tab::Settings => self.setting_rows().len().saturating_sub(panel::TALL_ROWS),
             Tab::Notes if !self.notes.is_open() => self.notes.len().saturating_sub(panel::ROWS),
             Tab::Links => self.links.len().saturating_sub(links::ROWS),
+            Tab::Shelf => self.shelf.len().saturating_sub(panel::ROWS),
+            Tab::Clocks => self.clocks.last_scroll(),
             _ => 0,
         };
         self.scroll = if up { self.scroll.saturating_sub(1) } else { (self.scroll + 1).min(last) };
@@ -513,6 +601,8 @@ impl App {
         match self.tab {
             Tab::Notes if self.notes.is_open() => Some(&mut self.notes.editor),
             Tab::Links => Some(&mut self.links.editor),
+            Tab::Calendar => Some(&mut self.calendar.editor),
+            Tab::Units => Some(&mut self.units.editor),
             _ => None,
         }
     }
@@ -562,6 +652,10 @@ impl App {
     fn typed(&mut self, unit: u16) {
         const PASTE: u16 = 0x16;
         const COPY: u16 = 0x03;
+        if unit == 27 {
+            self.stop_typing();
+            return self.wake();
+        }
         let window = self.window;
         let Some(editor) = self.editor() else { return };
         match unit {
@@ -572,10 +666,6 @@ impl App {
             }
             13 if editor.has_lines() => editor.insert("\n"),
             13 => return self.enter(),
-            27 => {
-                self.stop_typing();
-                return self.wake();
-            }
             0..=31 | 127 => return,
             unit => editor.typed(unit),
         }
@@ -607,6 +697,10 @@ impl App {
     fn enter(&mut self) {
         if self.tab == Tab::Links {
             self.link(links::Act::Go);
+        }
+        if self.tab == Tab::Calendar {
+            let saved = self.calendar.act(calendar::Act::Add);
+            self.report_save(saved);
         }
         self.wake();
     }
@@ -733,8 +827,30 @@ fn warn(message: &str) {
 extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
         WM_TIMER => with_app(App::wake),
-        WM_MOUSEMOVE => with_app(|app| app.pointer_moved(app.point(lparam))),
-        WM_LBUTTONUP => with_app(|app| app.click(app.point(lparam))),
+        WM_MOUSEMOVE => {
+            let mut file = None;
+            with_app(|app| {
+                app.pointer_moved(app.point(lparam));
+                // The button may have been let go somewhere else.
+                if wparam.0 as u32 & MK_LBUTTON.0 == 0 {
+                    app.pressed = None;
+                }
+                file = app.dragged(app.point(lparam));
+            });
+            // Runs its own message loop until the file is let go.
+            if let Some(file) = file {
+                let _ = shelf::drag(window, &file);
+            }
+        }
+        WM_LBUTTONDOWN => with_app(|app| app.pressed = Some(app.point(lparam))),
+        WM_LBUTTONUP => with_app(|app| {
+            app.pressed = None;
+            app.click(app.point(lparam));
+        }),
+        WM_DROPFILES => {
+            let files = shelf::dropped(HDROP(wparam.0 as *mut _));
+            with_app(|app| app.dropped(files));
+        }
         WM_MOUSEWHEEL => with_app(|app| app.wheel((wparam.0 >> 16) as i16 > 0)),
         WM_CLIPBOARDUPDATE => with_app(App::clipboard_changed),
         WM_MEDIA_CHANGED => with_app(App::media_changed),
@@ -801,6 +917,8 @@ fn run() -> Result<()> {
         if GetLastError() == ERROR_ALREADY_EXISTS {
             return Ok(());
         }
+        // Dragging files needs it.
+        OleInitialize(None)?;
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
         let instance = GetModuleHandleW(None)?.into();
         let class = WNDCLASSW {
@@ -827,6 +945,7 @@ fn run() -> Result<()> {
         )?;
         let app = App::new(window)?;
         APP.with(|slot| *slot.borrow_mut() = Some(app));
+        DragAcceptFiles(window, true);
         AddClipboardFormatListener(window)?;
         TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         // Fails when signing in before the taskbar exists; TaskbarCreated tries again.
