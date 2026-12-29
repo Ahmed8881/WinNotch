@@ -12,7 +12,7 @@ Music, timers, notes, files, weather and alerts at the top of your screen.
 
 [Website](https://ahmed8881.github.io/WinNotch/) · [Download](https://github.com/Ahmed8881/WinNotch/releases/latest/download/WinNotch-Setup.exe) · [Report a problem](https://github.com/Ahmed8881/WinNotch/issues/new/choose) · [Contribute](CONTRIBUTING.md)
 
-<img src="docs/images/home.png" width="660" alt="The open notch, with two glowing blue eyes above the time and date">
+<img src="docs/images/home.png" width="660" alt="The open notch, with two white eyes above the time and date">
 
 </div>
 
@@ -48,10 +48,10 @@ Everything can be changed in one window, with a search (Ctrl+K) and a live previ
 | | |
 |---|---|
 | **The notch** | Three shapes: a notch that grows out of the screen edge, a line, or a floating island. Time and battery at rest, and four opening animations. |
-| **Eyes and pets** | Eyes in seven kinds, from robotic to cat, or one of seven pets. They follow the pointer, blink and look around. Or neither, and see the time instead. |
+| **Eyes and pets** | Eyes in seven kinds, from classic to cat, or one of seven pets. They follow the pointer, blink and look around. Or neither, and see the time instead. |
 | **Hello** | Says hello with your name when you sign in, and then the eyes wake up. |
-| **Media** | Shows and controls whatever is playing, with its cover, with synced lyrics if you want them. |
-| **Alerts** | Copied text, screenshots, volume, charger and low battery, internet, Bluetooth. Each can be turned off. |
+| **Media** | Shows and controls whatever is playing, with its cover and synced lyrics if you want them. Volume, mute and screen brightness are right below. |
+| **Alerts** | Copied text and pictures, volume, brightness, charger and low battery, internet, Bluetooth. Each can be turned off. |
 | **Water and breaks** | A reminder to drink every 2 hours, or as often as you choose, and a count of today's glasses. |
 | **Timer** | Countdowns, 25/5 focus rounds and a stopwatch. |
 | **Clipboard** | The last 20 texts you copied, in memory only. Pin the ones you need again. Skips what a password manager marks as private. |
@@ -90,4 +90,4 @@ The pets are 3D models made for this project. `art/pets.py` builds and renders t
 Bug reports, ideas, translations and code are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 Please report security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
-[MIT licence](LICENSE).
+[MIT licence](LICENSE). The [Inter](https://rsms.me/inter/) typeface in `src/fonts` has its own, the [SIL Open Font License](src/fonts/OFL.txt).

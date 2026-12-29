@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WinNotch: a free notch for Windows with robotic eyes</title>
-<meta name="description" content="WinNotch is a free, open source notch for Windows 10 and 11. Music, timers, notes, files, weather and more at the top of your screen, with robotic eyes or a small pet that follows your pointer.">
+<title>WinNotch: a free notch for Windows with eyes</title>
+<meta name="description" content="WinNotch is a free, open source notch for Windows 10 and 11. Music, timers, notes, files, weather and more at the top of your screen, with eyes or a small pet that follows your pointer.">
 <link rel="canonical" href="https://ahmed8881.github.io/WinNotch/">
 <meta property="og:title" content="WinNotch: a free notch for Windows">
 <meta property="og:description" content="Music, timers, notes, files and weather at the top of your screen. Free and open source.">
@@ -17,10 +17,10 @@
 <meta property="og:image:alt" content="WinNotch, a free notch for Windows, open at the top of a screen">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#eef1f4">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "WinNotch", "description": "WinNotch is a free, open source notch for Windows 10 and 11. Music, timers, notes, files, weather and more at the top of your screen, with robotic eyes or a small pet that follows your pointer.", "operatingSystem": "Windows 10, Windows 11", "applicationCategory": "UtilitiesApplication", "url": "https://ahmed8881.github.io/WinNotch/", "downloadUrl": "https://github.com/Ahmed8881/WinNotch/releases/latest/download/WinNotch-Setup.exe", "image": "https://ahmed8881.github.io/WinNotch/images/card.png", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "WinNotch", "description": "WinNotch is a free, open source notch for Windows 10 and 11. Music, timers, notes, files, weather and more at the top of your screen, with eyes or a small pet that follows your pointer.", "operatingSystem": "Windows 10, Windows 11", "applicationCategory": "UtilitiesApplication", "url": "https://ahmed8881.github.io/WinNotch/", "downloadUrl": "https://github.com/Ahmed8881/WinNotch/releases/latest/download/WinNotch-Setup.exe", "image": "https://ahmed8881.github.io/WinNotch/images/card.png", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect y='4' width='32' height='24' rx='9' fill='%23101820'/%3E%3Crect x='7' y='10' width='6' height='12' rx='3' fill='%235adcff'/%3E%3Crect x='19' y='10' width='6' height='12' rx='3' fill='%235adcff'/%3E%3C/svg%3E">
 <style>
-:root{--paper:#eef1f4;--ink:#12171d;--soft:#55606c;--line:#d3d9e0;--led:#5adcff;--deep:#0b6f8c;--visor:#101820}
+:root{--paper:#eef1f4;--ink:#12171d;--soft:#55606c;--line:#d3d9e0;--led:#5adcff;--deep:#0b6f8c}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
 body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.6 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
@@ -29,8 +29,8 @@ a:focus-visible,summary:focus-visible{outline:3px solid var(--led);outline-offse
 .wrap{max-width:1040px;margin:0 auto;padding:0 24px}
 .notch{position:sticky;top:0;z-index:2;width:min(360px,72vw);height:44px;margin:0 auto;background:#000;border-radius:0 0 20px 20px;display:flex;align-items:center;justify-content:space-between;padding:0 18px 0 12px;color:#fff;font-weight:600;font-size:15px}
 .notch a{color:#fff;text-decoration:none}
-.visor{display:flex;gap:9px;background:var(--visor);border-radius:10px;padding:6px 14px}
-.eye{width:9px;height:14px;border-radius:5px;background:var(--led);box-shadow:0 0 7px #5adcff99;transform:translate(var(--x,0),var(--y,0));animation:blink 6s infinite}
+.visor{display:flex;gap:18px;padding:6px 14px}
+.eye{width:8px;height:18px;border-radius:4px;background:#fff;transform:translate(var(--x,0),var(--y,0));animation:blink 6s infinite}
 @keyframes blink{0%,95%,100%{scale:1 1}97.5%{scale:1 .08}}
 header{padding:84px 0 56px;text-align:center}
 h1{font:650 clamp(38px,6.6vw,68px)/1.04 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;letter-spacing:-.028em;margin:0 auto 20px;max-width:15ch;text-wrap:balance}
@@ -69,17 +69,17 @@ footer{padding:48px 0 60px;color:var(--soft);font-size:15px}
   <p class="lead">WinNotch sits at the top of your screen and shows what is going on. Point at it and it opens: music, timers, notes, files, weather and more.</p>
   <a class="get" href="https://github.com/Ahmed8881/WinNotch/releases/latest/download/WinNotch-Setup.exe">Download for Windows</a>
   <p class="small">Free and open source. Windows 10 and 11, 64-bit.</p>
-  <div class="stage"><img class="shot" src="images/home.png" width="690" height="360" alt="The open notch, with two glowing blue eyes above the time and date"></div>
+  <div class="stage"><img class="shot" src="images/home.png" width="660" height="360" alt="The open notch, with two white eyes above the time and date"></div>
 </header>
 
 <main class="wrap">
 <section id="features">
   <h2>What it does</h2>
   <dl>
-    <div><dt>Eyes</dt><dd>They follow your pointer, blink and look around. Choose robotic, toy, amber, cat or three more, or turn them off and see the time and battery.</dd></div>
+    <div><dt>Eyes</dt><dd>They follow your pointer, blink and look around. Choose classic, toy, amber, cat or three more, or turn them off and see the time and battery.</dd></div>
     <div><dt>Hello, you</dt><dd>Tell it your name, and it says hello when you sign in. Then the eyes wake up.</dd></div>
     <div><dt>Pets</dt><dd>A cat, dog, bear, bunny, fox, panda or penguin that watches your pointer, dozes off when you leave and says something now and then.</dd></div>
-    <div><dt>Music</dt><dd>See and control whatever is playing, with its cover, with synced lyrics if you want them.</dd></div>
+    <div><dt>Music</dt><dd>See and control whatever is playing, with its cover and synced lyrics if you want them. Volume, mute and screen brightness are right below.</dd></div>
     <div><dt>Timers and focus</dt><dd>Countdowns, 25/5 focus rounds and a stopwatch.</dd></div>
     <div><dt>Water and breaks</dt><dd>A reminder to drink a glass of water every 2 hours, and to take a break if you like. It counts your glasses.</dd></div>
     <div><dt>Clipboard</dt><dd>The last 20 texts you copied, with pins for the ones you need again. Kept in memory only, and private copies from password managers are skipped.</dd></div>
@@ -88,7 +88,7 @@ footer{padding:48px 0 60px;color:var(--soft);font-size:15px}
     <div><dt>Phone transfer</dt><dd>Scan a code to send files between your phone and PC over your own network.</dd></div>
     <div><dt>Picture converter</dt><dd>To JPG, PNG, PDF or ICO, and smaller if you like.</dd></div>
     <div><dt>Weather, clocks and units</dt><dd>Forecasts, world clocks, and a converter that knows today's currency rates.</dd></div>
-    <div><dt>Alerts</dt><dd>See the text you just copied, know a screenshot was taken, and follow volume, battery, internet and Bluetooth. Each one can be turned off.</dd></div>
+    <div><dt>Alerts</dt><dd>Know that a text or picture was copied, and follow volume, brightness, battery, internet and Bluetooth. Each one can be turned off.</dd></div>
     <div><dt>Screen time and system</dt><dd>Time per app with a daily limit, and processor, memory, disk and network use.</dd></div>
     <div><dt>Background sounds</dt><dd>Rain, wind, waves, fire and noise, made as they play.</dd></div>
     <div><dt>AI usage</dt><dd>Tokens used by Claude Code and Codex, counted from the logs on your PC.</dd></div>
@@ -99,7 +99,7 @@ footer{padding:48px 0 60px;color:var(--soft);font-size:15px}
 
 <section class="pair">
   <div><h2>Every tool, one move away</h2><p>Point at the top of the screen, or press <code>Win+Alt+N</code>. Arrow keys and Enter work everywhere, so you never have to reach for the mouse.</p></div>
-  <img class="shot" src="images/tools.png" width="690" height="360" loading="lazy" alt="The tools page, a grid of tools such as notes, calendar, shelf and weather">
+  <img class="shot" src="images/tools.png" width="660" height="360" loading="lazy" alt="The tools page, a grid of tools such as notes, calendar, shelf and weather">
 </section>
 
 <section class="pair">
@@ -118,9 +118,9 @@ footer{padding:48px 0 60px;color:var(--soft);font-size:15px}
   <img class="shot" src="images/glass.png" width="960" height="420" loading="lazy" alt="The liquid glass theme over a colourful desktop" style="margin-bottom:24px">
   <img class="shot" src="images/settings.png" width="1425" height="978" loading="lazy" alt="Ten themes and six colours in the settings window" style="margin-bottom:24px">
   <div class="looks">
-    <img class="shot" src="images/midnight.png" width="690" height="360" loading="lazy" alt="Midnight blue theme">
-    <img class="shot" src="images/light.png" width="690" height="360" loading="lazy" alt="Light theme">
-    <img class="shot" src="images/ember.png" width="690" height="360" loading="lazy" alt="Ember theme">
+    <img class="shot" src="images/midnight.png" width="660" height="360" loading="lazy" alt="Midnight blue theme">
+    <img class="shot" src="images/light.png" width="660" height="360" loading="lazy" alt="Light theme">
+    <img class="shot" src="images/ember.png" width="660" height="360" loading="lazy" alt="Ember theme">
   </div>
 </section>
 
