@@ -1,0 +1,109 @@
+en|de|es|fr|it|pt|nl|pl|tr|ru|uk|ja|ko|zh|hi
+Settings|Einstellungen|Ajustes|Réglages|Impostazioni|Definições|Instellingen|Ustawienia|Ayarlar|Настройки|Налаштування|設定|설정|设置|सेटिंग्स
+All settings|Alle Einstellungen|Todos los ajustes|Tous les réglages|Tutte le impostazioni|Todas as definições|Alle instellingen|Wszystkie ustawienia|Tüm ayarlar|Все настройки|Усі налаштування|すべての設定|모든 설정|所有设置|सभी सेटिंग्स
+General|Allgemein|General|Général|Generali|Geral|Algemeen|Ogólne|Genel|Общие|Загальні|一般|일반|常规|सामान्य
+Look|Aussehen|Aspecto|Apparence|Aspetto|Aparência|Uiterlijk|Wygląd|Görünüm|Внешний вид|Вигляд|外観|모양|外观|रूप
+Notch|Notch|Notch|Encoche|Notch|Notch|Notch|Notch|Çentik|Вырез|Виріз|ノッチ|노치|刘海|नॉच
+Alerts|Hinweise|Avisos|Alertes|Avvisi|Alertas|Meldingen|Powiadomienia|Uyarılar|Оповещения|Сповіщення|通知|알림|提醒|अलर्ट
+Privacy|Datenschutz|Privacidad|Confidentialité|Privacy|Privacidade|Privacy|Prywatność|Gizlilik|Конфиденциальность|Приватність|プライバシー|개인정보|隐私|गोपनीयता
+Backup|Sicherung|Copia de seguridad|Sauvegarde|Backup|Cópia de segurança|Back-up|Kopia zapasowa|Yedekleme|Резервная копия|Резервна копія|バックアップ|백업|备份|बैकअप
+About|Info|Acerca de|À propos|Informazioni|Sobre|Over|Informacje|Hakkında|О программе|Про програму|情報|정보|关于|परिचय
+Language|Sprache|Idioma|Langue|Lingua|Idioma|Taal|Język|Dil|Язык|Мова|言語|언어|语言|भाषा
+Start with Windows|Mit Windows starten|Iniciar con Windows|Démarrer avec Windows|Avvia con Windows|Iniciar com o Windows|Starten met Windows|Uruchamiaj z Windows|Windows ile başlat|Запускать с Windows|Запускати з Windows|Windows と同時に起動|Windows 시작 시 실행|随 Windows 启动|Windows के साथ शुरू करें
+Open with|Öffnen durch|Abrir con|Ouvrir avec|Apri con|Abrir com|Openen met|Otwieraj przez|Açma şekli|Открывать|Відкривати|開き方|여는 방법|打开方式|खोलने का तरीका
+Clock|Uhr|Reloj|Horloge|Orologio|Relógio|Klok|Zegar|Saat|Часы|Годинник|時計|시계|时钟|घड़ी
+Greet me|Begrüßen|Saludarme|Me saluer|Salutami|Cumprimentar-me|Begroet mij|Witaj mnie|Beni selamla|Приветствие|Вітання|あいさつ|인사하기|问候我|अभिवादन
+Theme|Design|Tema|Thème|Tema|Tema|Thema|Motyw|Tema|Тема|Тема|テーマ|테마|主题|थीम
+Colour|Farbe|Color|Couleur|Colore|Cor|Kleur|Kolor|Renk|Цвет|Колір|色|색상|颜色|रंग
+Robotic eyes|Roboteraugen|Ojos de robot|Yeux de robot|Occhi robotici|Olhos robóticos|Robotogen|Oczy robota|Robot gözler|Глаза робота|Очі робота|ロボットの目|로봇 눈|机器人眼睛|रोबोट आँखें
+Eye style|Augenform|Estilo de ojos|Style des yeux|Stile degli occhi|Estilo dos olhos|Oogstijl|Styl oczu|Göz stili|Стиль глаз|Стиль очей|目のスタイル|눈 스타일|眼睛样式|आँखों की शैली
+Pet instead of eyes|Haustier statt Augen|Mascota en vez de ojos|Animal au lieu des yeux|Animaletto al posto degli occhi|Mascote em vez de olhos|Huisdier in plaats van ogen|Zwierzak zamiast oczu|Göz yerine evcil hayvan|Питомец вместо глаз|Улюбленець замість очей|目の代わりにペット|눈 대신 펫|用宠物代替眼睛|आँखों की जगह पालतू
+Background|Hintergrund|Fondo|Arrière-plan|Sfondo|Fundo|Achtergrond|Tło|Arka plan|Фон|Тло|背景|배경|背景|पृष्ठभूमि
+Outline|Umriss|Contorno|Contour|Contorno|Contorno|Omlijning|Obrys|Kenarlık|Контур|Контур|輪郭|테두리|轮廓|रूपरेखा
+Edge light|Randlicht|Luz de borde|Lumière de bord|Luce sul bordo|Luz da borda|Randverlichting|Światło krawędzi|Kenar ışığı|Подсветка края|Підсвітка краю|エッジライト|가장자리 조명|边缘灯光|किनारे की रोशनी
+Corners|Ecken|Esquinas|Coins|Angoli|Cantos|Hoeken|Rogi|Köşeler|Углы|Кути|角|모서리|圆角|कोने
+Size|Größe|Tamaño|Taille|Dimensione|Tamanho|Grootte|Rozmiar|Boyut|Размер|Розмір|サイズ|크기|大小|आकार
+Show the notch|Notch anzeigen|Mostrar el notch|Afficher l'encoche|Mostra il notch|Mostrar o notch|Notch tonen|Pokazuj notch|Çentiği göster|Показывать вырез|Показувати виріз|ノッチの表示|노치 표시|显示刘海|नॉच दिखाएँ
+Position|Position|Posición|Position|Posizione|Posição|Positie|Położenie|Konum|Положение|Розташування|位置|위치|位置|स्थिति
+Display|Bildschirm|Pantalla|Écran|Schermo|Ecrã|Beeldscherm|Ekran|Ekran|Экран|Екран|ディスプレイ|디스플레이|显示器|डिस्प्ले
+Hide in fullscreen|Bei Vollbild ausblenden|Ocultar en pantalla completa|Masquer en plein écran|Nascondi a schermo intero|Ocultar em ecrã inteiro|Verbergen bij volledig scherm|Ukryj na pełnym ekranie|Tam ekranda gizle|Скрывать в полноэкранном режиме|Ховати на весь екран|全画面では隠す|전체 화면에서 숨기기|全屏时隐藏|पूर्ण स्क्रीन में छिपाएँ
+Alerts while hidden|Hinweise auch versteckt|Avisos estando oculto|Alertes même masquée|Avvisi anche se nascosto|Alertas quando oculto|Meldingen als verborgen|Powiadomienia gdy ukryty|Gizliyken uyarılar|Оповещения, когда скрыт|Сповіщення, коли схований|非表示中も通知|숨김 중 알림|隐藏时提醒|छिपे होने पर अलर्ट
+Stats over fullscreen apps|Leistung über Vollbild-Apps|Datos sobre apps a pantalla completa|Stats sur les apps plein écran|Statistiche sulle app a schermo intero|Dados sobre apps em ecrã inteiro|Statistieken over volledig scherm|Statystyki nad pełnym ekranem|Tam ekranda istatistikler|Статистика поверх полного экрана|Статистика поверх повного екрана|全画面で性能を表示|전체 화면 위 통계|全屏时显示性能|पूर्ण स्क्रीन पर आँकड़े
+Music on the notch|Musik im Notch|Música en el notch|Musique sur l'encoche|Musica sul notch|Música no notch|Muziek op de notch|Muzyka na notchu|Çentikte müzik|Музыка на вырезе|Музика на вирізі|ノッチに音楽|노치에 음악|刘海显示音乐|नॉच पर संगीत
+Lyrics from lrclib.net|Liedtexte von lrclib.net|Letras de lrclib.net|Paroles de lrclib.net|Testi da lrclib.net|Letras de lrclib.net|Songteksten van lrclib.net|Teksty z lrclib.net|lrclib.net şarkı sözleri|Тексты с lrclib.net|Тексти з lrclib.net|lrclib.net の歌詞|lrclib.net 가사|来自 lrclib.net 的歌词|lrclib.net से गीत के बोल
+Timers on the notch|Timer im Notch|Temporizadores en el notch|Minuteurs sur l'encoche|Timer sul notch|Temporizadores no notch|Timers op de notch|Minutniki na notchu|Çentikte zamanlayıcılar|Таймеры на вырезе|Таймери на вирізі|ノッチにタイマー|노치에 타이머|刘海显示计时器|नॉच पर टाइमर
+Date on the notch|Datum im Notch|Fecha en el notch|Date sur l'encoche|Data sul notch|Data no notch|Datum op de notch|Data na notchu|Çentikte tarih|Дата на вырезе|Дата на вирізі|ノッチに日付|노치에 날짜|刘海显示日期|नॉच पर तारीख
+Seconds on the notch|Sekunden im Notch|Segundos en el notch|Secondes sur l'encoche|Secondi sul notch|Segundos no notch|Seconden op de notch|Sekundy na notchu|Çentikte saniye|Секунды на вырезе|Секунди на вирізі|ノッチに秒|노치에 초|刘海显示秒|नॉच पर सेकंड
+Volume alerts|Lautstärke|Volumen|Volume|Volume|Volume|Volume|Głośność|Ses düzeyi|Громкость|Гучність|音量|음량|音量|वॉल्यूम
+Battery alerts|Akku|Batería|Batterie|Batteria|Bateria|Batterij|Bateria|Pil|Батарея|Батарея|バッテリー|배터리|电池|बैटरी
+Internet alerts|Internet|Internet|Internet|Internet|Internet|Internet|Internet|İnternet|Интернет|Інтернет|インターネット|인터넷|网络|इंटरनेट
+Bluetooth alerts|Bluetooth|Bluetooth|Bluetooth|Bluetooth|Bluetooth|Bluetooth|Bluetooth|Bluetooth|Bluetooth|Bluetooth|Bluetooth|블루투스|蓝牙|ब्लूटूथ
+Copy alerts|Kopiertes|Copiado|Copie|Copia|Cópia|Kopiëren|Kopiowanie|Kopyalama|Копирование|Копіювання|コピー|복사|复制|कॉपी
+Forget copied text|Kopierten Text vergessen|Olvidar texto copiado|Oublier le texte copié|Dimentica il testo copiato|Esquecer texto copiado|Gekopieerde tekst vergeten|Zapominaj skopiowany tekst|Kopyalanan metni unut|Забывать скопированное|Забувати скопійоване|コピー履歴の消去|복사한 텍스트 지우기|清除复制的文字|कॉपी किया पाठ भूलें
+Count screen time|Bildschirmzeit zählen|Contar tiempo de pantalla|Compter le temps d'écran|Conta il tempo di utilizzo|Contar tempo de ecrã|Schermtijd bijhouden|Licz czas przed ekranem|Ekran süresini say|Считать экранное время|Рахувати екранний час|画面時間を記録|화면 시간 기록|统计屏幕时间|स्क्रीन समय गिनें
+Back up every week|Jede Woche sichern|Copia cada semana|Sauvegarder chaque semaine|Backup ogni settimana|Copiar todas as semanas|Elke week back-uppen|Kopia co tydzień|Her hafta yedekle|Копия каждую неделю|Копія щотижня|毎週バックアップ|매주 백업|每周备份|हर हफ़्ते बैकअप
+Back up now|Jetzt sichern|Hacer copia ahora|Sauvegarder maintenant|Esegui backup ora|Copiar agora|Nu back-uppen|Utwórz kopię teraz|Şimdi yedekle|Создать копию сейчас|Створити копію зараз|今すぐバックアップ|지금 백업|立即备份|अभी बैकअप लें
+Restore the last backup|Letzte Sicherung wiederherstellen|Restaurar la última copia|Restaurer la dernière sauvegarde|Ripristina l'ultimo backup|Restaurar a última cópia|Laatste back-up terugzetten|Przywróć ostatnią kopię|Son yedeği geri yükle|Восстановить последнюю копию|Відновити останню копію|最新のバックアップを復元|마지막 백업 복원|恢复最近的备份|पिछला बैकअप लौटाएँ
+Click again to restore|Zum Wiederherstellen erneut klicken|Haz clic otra vez para restaurar|Cliquez encore pour restaurer|Fai di nuovo clic per ripristinare|Clique de novo para restaurar|Klik nogmaals om terug te zetten|Kliknij ponownie, aby przywrócić|Geri yüklemek için tekrar tıkla|Нажмите ещё раз|Натисніть ще раз|もう一度クリックで復元|복원하려면 다시 클릭|再次点击以恢复|लौटाने के लिए फिर क्लिक करें
+None yet|Noch keine|Ninguna aún|Aucune|Ancora nessuno|Nenhuma ainda|Nog geen|Jeszcze brak|Henüz yok|Пока нет|Ще немає|まだありません|아직 없음|暂无|अभी कोई नहीं
+On|An|Sí|Oui|Sì|Sim|Aan|Wł.|Açık|Вкл.|Увімк.|オン|켬|开|चालू
+Off|Aus|No|Non|No|Não|Uit|Wył.|Kapalı|Выкл.|Вимк.|オフ|끔|关|बंद
+Always|Immer|Siempre|Toujours|Sempre|Sempre|Altijd|Zawsze|Her zaman|Всегда|Завжди|常に|항상|始终|हमेशा
+Hidden|Versteckt|Oculto|Masquée|Nascosto|Oculto|Verborgen|Ukryty|Gizli|Скрыт|Схований|非表示|숨김|隐藏|छिपा हुआ
+Always small|Immer klein|Siempre pequeño|Toujours petite|Sempre piccolo|Sempre pequeno|Altijd klein|Zawsze mały|Her zaman küçük|Всегда маленький|Завжди малий|常に小さく|항상 작게|始终缩小|हमेशा छोटा
+Small over maximized apps|Klein bei maximierten Apps|Pequeño sobre apps maximizadas|Petite sur les apps agrandies|Piccolo sulle app ingrandite|Pequeno sobre apps maximizadas|Klein boven gemaximaliseerde apps|Mały nad dużymi oknami|Büyük pencerelerde küçük|Маленький над развёрнутыми окнами|Малий над розгорнутими вікнами|最大化時は小さく|최대화된 앱 위에서 작게|窗口最大化时缩小|बड़े ऐप पर छोटा
+Only on the desktop|Nur auf dem Desktop|Solo en el escritorio|Seulement sur le bureau|Solo sul desktop|Só no ambiente de trabalho|Alleen op het bureaublad|Tylko na pulpicie|Yalnızca masaüstünde|Только на рабочем столе|Лише на стільниці|デスクトップのみ|바탕 화면에서만|仅在桌面|केवल डेस्कटॉप पर
+Point at it|Darauf zeigen|Señalarlo|Pointer|Puntarlo|Apontar|Aanwijzen|Wskazanie|Üzerine gel|Навести курсор|Навести курсор|ポイントする|가리키기|指向它|उस पर ले जाएँ
+Point briefly|Kurz darauf zeigen|Señalar un momento|Pointer brièvement|Puntare brevemente|Apontar brevemente|Kort aanwijzen|Krótkie wskazanie|Kısaca üzerine gel|Навести ненадолго|Навести ненадовго|短くポイント|잠깐 가리키기|短暂指向|थोड़ी देर ले जाएँ
+Point and wait|Zeigen und warten|Señalar y esperar|Pointer et attendre|Puntare e attendere|Apontar e esperar|Aanwijzen en wachten|Wskazanie i czekanie|Üzerinde bekle|Навести и подождать|Навести й зачекати|ポイントして待つ|가리키고 기다리기|指向并等待|ले जाकर रुकें
+Click|Klick|Clic|Clic|Clic|Clique|Klikken|Kliknięcie|Tıkla|Щелчок|Клацання|クリック|클릭|点击|क्लिक
+At the edge|Am Rand|En el borde|Au bord|Al bordo|Na borda|Aan de rand|Przy krawędzi|Kenarda|У края|Біля краю|端に付ける|가장자리|贴边|किनारे पर
+Floating|Schwebend|Flotante|Flottante|Sospeso|Flutuante|Zwevend|Pływający|Yüzen|Плавающий|Плаваючий|浮かせる|떠 있음|悬浮|तैरता हुआ
+Small|Klein|Pequeño|Petite|Piccola|Pequeno|Klein|Mały|Küçük|Маленький|Малий|小|작게|小|छोटा
+Normal|Normal|Normal|Normale|Normale|Normal|Normaal|Normalny|Normal|Обычный|Звичайний|標準|보통|标准|सामान्य
+Large|Groß|Grande|Grande|Grande|Grande|Groot|Duży|Büyük|Большой|Великий|大|크게|大|बड़ा
+Home|Start|Inicio|Accueil|Home|Início|Start|Start|Ana sayfa|Главная|Головна|ホーム|홈|主页|होम
+Media|Medien|Multimedia|Média|Contenuti|Multimédia|Media|Multimedia|Medya|Медиа|Медіа|メディア|미디어|媒体|मीडिया
+Timer|Timer|Temporizador|Minuteur|Timer|Temporizador|Timer|Minutnik|Zamanlayıcı|Таймер|Таймер|タイマー|타이머|计时器|टाइमर
+Clipboard|Zwischenablage|Portapapeles|Presse-papiers|Appunti|Área de transferência|Klembord|Schowek|Pano|Буфер обмена|Буфер обміну|クリップボード|클립보드|剪贴板|क्लिपबोर्ड
+Tools|Werkzeuge|Herramientas|Outils|Strumenti|Ferramentas|Gereedschap|Narzędzia|Araçlar|Инструменты|Інструменти|ツール|도구|工具|उपकरण
+Notes|Notizen|Notas|Notes|Note|Notas|Notities|Notatki|Notlar|Заметки|Нотатки|メモ|메모|笔记|नोट्स
+Calendar|Kalender|Calendario|Agenda|Calendario|Calendário|Agenda|Kalendarz|Takvim|Календарь|Календар|カレンダー|캘린더|日历|कैलेंडर
+Shelf|Ablage|Estante|Étagère|Ripiano|Prateleira|Plank|Półka|Raf|Полка|Полиця|シェルフ|선반|暂存架|शेल्फ़
+Links|Links|Enlaces|Liens|Link|Links|Links|Linki|Bağlantılar|Ссылки|Посилання|リンク|링크|链接|लिंक
+Clocks|Weltuhr|Relojes|Horloges|Orologi|Relógios|Klokken|Zegary|Saatler|Часы|Годинники|世界時計|세계 시계|世界时钟|घड़ियाँ
+Units|Einheiten|Unidades|Unités|Unità|Unidades|Eenheden|Jednostki|Birimler|Единицы|Одиниці|単位|단위|单位|इकाइयाँ
+Screen time|Bildschirmzeit|Pantalla|Temps d'écran|Utilizzo|Ecrã|Schermtijd|Czas ekranu|Ekran süresi|Экранное время|Екранний час|画面時間|화면 시간|屏幕时间|स्क्रीन समय
+System|System|Sistema|Système|Sistema|Sistema|Systeem|System|Sistem|Система|Система|システム|시스템|系统|सिस्टम
+Sounds|Klänge|Sonidos|Sons|Suoni|Sons|Geluiden|Dźwięki|Sesler|Звуки|Звуки|サウンド|소리|声音|ध्वनियाँ
+Message|Nachricht|Mensaje|Message|Messaggio|Mensagem|Bericht|Wiadomość|Mesaj|Сообщение|Повідомлення|メッセージ|메시지|留言|संदेश
+Weather|Wetter|Tiempo|Météo|Meteo|Tempo|Weer|Pogoda|Hava|Погода|Погода|天気|날씨|天气|मौसम
+Phone|Handy|Teléfono|Téléphone|Telefono|Telemóvel|Telefoon|Telefon|Telefon|Телефон|Телефон|スマホ|휴대폰|手机|फ़ोन
+Pictures|Bilder|Imágenes|Images|Immagini|Imagens|Afbeeldingen|Obrazy|Resimler|Картинки|Зображення|画像|사진|图片|चित्र
+AI usage|KI-Nutzung|Uso de IA|Usage IA|Uso IA|Uso de IA|AI-gebruik|Użycie AI|YZ kullanımı|Расход ИИ|Витрати ШІ|AI 使用量|AI 사용량|AI 用量|AI उपयोग
+Visitors|Besucher|Visitas|Visiteurs|Visitatori|Visitantes|Bezoekers|Goście|Ziyaretçiler|Посетители|Відвідувачі|訪問者|방문자|访客|आगंतुक
+Sales|Verkäufe|Ventas|Ventes|Vendite|Vendas|Verkoop|Sprzedaż|Satışlar|Продажи|Продажі|売上|매출|销售|बिक्री
+Focus|Fokus|Concentración|Concentration|Concentrazione|Foco|Focus|Skupienie|Odak|Фокус|Фокус|集中|집중|专注|फ़ोकस
+Stopwatch|Stoppuhr|Cronómetro|Chronomètre|Cronometro|Cronómetro|Stopwatch|Stoper|Kronometre|Секундомер|Секундомір|ストップウォッチ|스톱워치|秒表|स्टॉपवॉच
+Cancel|Abbrechen|Cancelar|Annuler|Annulla|Cancelar|Annuleren|Anuluj|İptal|Отмена|Скасувати|キャンセル|취소|取消|रद्द करें
+Clear|Leeren|Vaciar|Effacer|Svuota|Limpar|Wissen|Wyczyść|Temizle|Очистить|Очистити|消去|지우기|清空|साफ़ करें
+Start|Starten|Empezar|Démarrer|Avvia|Iniciar|Starten|Start|Başlat|Начать|Почати|開始|시작|开始|शुरू
+Stop|Stoppen|Parar|Arrêter|Ferma|Parar|Stoppen|Stop|Durdur|Остановить|Зупинити|停止|중지|停止|रोकें
+Done|Fertig|Listo|Terminé|Fatto|Concluído|Klaar|Gotowe|Bitti|Готово|Готово|完了|완료|完成|हो गया
+New|Neu|Nuevo|Nouveau|Nuovo|Novo|Nieuw|Nowy|Yeni|Создать|Створити|新規|새로 만들기|新建|नया
+Delete|Löschen|Eliminar|Supprimer|Elimina|Eliminar|Verwijderen|Usuń|Sil|Удалить|Видалити|削除|삭제|删除|हटाएँ
+Search|Suchen|Buscar|Rechercher|Cerca|Procurar|Zoeken|Szukaj|Ara|Найти|Знайти|検索|검색|搜索|खोजें
+Convert|Umwandeln|Convertir|Convertir|Converti|Converter|Omzetten|Konwertuj|Dönüştür|Преобразовать|Перетворити|変換|변환|转换|बदलें
+Nothing playing|Es läuft nichts|No suena nada|Rien en lecture|Niente in riproduzione|Nada a tocar|Er speelt niets|Nic nie gra|Çalan bir şey yok|Ничего не играет|Нічого не грає|再生中の曲はありません|재생 중인 항목 없음|没有正在播放的内容|कुछ नहीं चल रहा
+No notes yet|Noch keine Notizen|Aún no hay notas|Aucune note|Ancora nessuna nota|Ainda sem notas|Nog geen notities|Brak notatek|Henüz not yok|Пока нет заметок|Поки немає нотаток|メモはまだありません|아직 메모 없음|还没有笔记|अभी कोई नोट नहीं
+Text you copy shows up here|Kopierter Text erscheint hier|El texto que copies aparece aquí|Le texte copié apparaît ici|Il testo copiato appare qui|O texto copiado aparece aqui|Gekopieerde tekst komt hier|Tu pojawi się skopiowany tekst|Kopyaladığın metin burada görünür|Здесь появится скопированный текст|Тут з'явиться скопійований текст|コピーした文字がここに出ます|복사한 텍스트가 여기에 표시됩니다|复制的文字会显示在这里|कॉपी किया पाठ यहाँ दिखेगा
+Copied|Kopiert|Copiado|Copié|Copiato|Copiado|Gekopieerd|Skopiowano|Kopyalandı|Скопировано|Скопійовано|コピーしました|복사됨|已复制|कॉपी हुआ
+Timer done|Timer abgelaufen|Tiempo cumplido|Minuteur terminé|Timer finito|Tempo esgotado|Timer klaar|Czas minął|Süre doldu|Время вышло|Час вийшов|時間です|타이머 완료|时间到|समय पूरा
+Drink water|Wasser trinken|Bebe agua|Buvez de l'eau|Bevi acqua|Beba água|Drink water|Napij się wody|Su iç|Выпейте воды|Випийте води|水を飲みましょう|물 마시기|该喝水了|पानी पिएँ
+Good morning|Guten Morgen|Buenos días|Bonjour|Buongiorno|Bom dia|Goedemorgen|Dzień dobry|Günaydın|Доброе утро|Доброго ранку|おはようございます|좋은 아침|早上好|सुप्रभात
+Good afternoon|Guten Tag|Buenas tardes|Bon après-midi|Buon pomeriggio|Boa tarde|Goedemiddag|Dzień dobry|Tünaydın|Добрый день|Добрий день|こんにちは|좋은 오후|下午好|नमस्ते
+Good evening|Guten Abend|Buenas noches|Bonsoir|Buonasera|Boa noite|Goedenavond|Dobry wieczór|İyi akşamlar|Добрый вечер|Добрий вечір|こんばんは|좋은 저녁|晚上好|शुभ संध्या
+Welcome to WinNotch|Willkommen bei WinNotch|Bienvenido a WinNotch|Bienvenue dans WinNotch|Benvenuto in WinNotch|Bem-vindo ao WinNotch|Welkom bij WinNotch|Witaj w WinNotch|WinNotch'a hoş geldin|Добро пожаловать в WinNotch|Ласкаво просимо до WinNotch|WinNotch へようこそ|WinNotch에 오신 것을 환영합니다|欢迎使用 WinNotch|WinNotch में स्वागत है
+Point at the top of the screen to open it.|Zum Öffnen an den oberen Bildschirmrand zeigen.|Señala el borde superior de la pantalla para abrirlo.|Pointez le haut de l'écran pour l'ouvrir.|Punta il bordo superiore dello schermo per aprirlo.|Aponte para o topo do ecrã para o abrir.|Wijs naar de bovenkant van het scherm om te openen.|Wskaż górę ekranu, aby otworzyć.|Açmak için ekranın üstüne gel.|Наведите курсор на верх экрана, чтобы открыть.|Наведіть курсор на верх екрана, щоб відкрити.|画面の上端をポイントすると開きます。|화면 위쪽을 가리키면 열립니다.|指向屏幕顶部即可打开。|खोलने के लिए स्क्रीन के ऊपर ले जाएँ।
+Win+Alt+N opens it from the keyboard.|Win+Alt+N öffnet es per Tastatur.|Win+Alt+N lo abre con el teclado.|Win+Alt+N l'ouvre au clavier.|Win+Alt+N lo apre da tastiera.|Win+Alt+N abre-o pelo teclado.|Win+Alt+N opent het met het toetsenbord.|Win+Alt+N otwiera z klawiatury.|Win+Alt+N ile klavyeden açılır.|Win+Alt+N открывает с клавиатуры.|Win+Alt+N відкриває з клавіатури.|Win+Alt+N でキーボードから開けます。|Win+Alt+N 키로 엽니다.|按 Win+Alt+N 用键盘打开。|Win+Alt+N से कीबोर्ड से खोलें।
+Drop files on it to keep them at hand.|Dateien darauf ablegen, um sie griffbereit zu haben.|Suelta archivos para tenerlos a mano.|Déposez-y des fichiers pour les garder sous la main.|Trascinaci i file per averli a portata di mano.|Largue ficheiros para os ter à mão.|Sleep er bestanden op om ze bij de hand te houden.|Upuść pliki, aby mieć je pod ręką.|El altında tutmak için dosya bırak.|Перетащите файлы, чтобы держать их под рукой.|Перетягніть файли, щоб мати їх під рукою.|ファイルをドロップして手元に置けます。|파일을 끌어다 놓아 보관하세요.|把文件拖到上面随时取用。|फ़ाइलें यहाँ छोड़ें और पास रखें।
