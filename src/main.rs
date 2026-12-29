@@ -2,6 +2,7 @@
 
 mod activity;
 mod autostart;
+mod battery;
 mod clipboard;
 mod countdown;
 mod eyes;
@@ -11,12 +12,14 @@ mod notch;
 mod panel;
 mod render;
 mod settings;
+mod signals;
 mod system;
 mod tray;
 mod visibility;
 
 use std::{
     cell::{Cell, RefCell},
+    sync::mpsc::Receiver,
     time::Duration,
 };
 
@@ -29,6 +32,8 @@ use windows::{
             DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener},
             Diagnostics::Debug::MessageBeep,
             LibraryLoader::GetModuleHandleW,
+            Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING},
+            SystemServices::*,
             Threading::CreateMutexW,
         },
         UI::{
@@ -44,20 +49,24 @@ use windows::{
 };
 
 use activity::{Activities, Activity, Priority};
+use battery::{Battery, Change};
 use countdown::Countdown;
 use eyes::Eyes;
 use media::{Media, Track};
 use notch::{Notch, Phase};
 use panel::{icon, Action, Setting, Tab, View};
 use render::{Frame, Renderer};
-use settings::{Choice, Settings};
+use settings::{Alert, Choice, Settings};
+use signals::Signal;
 use visibility::{presence, Front, Presence};
 
 const WAKE: usize = 1;
 const WM_MEDIA_CHANGED: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
+const WM_SIGNAL: u32 = WM_APP + 3;
 const HOTKEY: i32 = 1;
 const NOTICE: Duration = Duration::from_secs(2);
+const DEVICE: Duration = Duration::from_secs(4);
 const ALERT: Duration = Duration::from_secs(10);
 const MENU_EYES: usize = 1;
 const MENU_QUIT: usize = 2;
@@ -86,6 +95,9 @@ struct App {
     front: Front,
     front_program: Option<String>,
     autostart: bool,
+    signals: Receiver<Signal>,
+    battery: Option<Battery>,
+    screen_on: bool,
     shown: Option<Frame>,
     front_hook: HWINEVENTHOOK,
 }
@@ -119,7 +131,7 @@ impl App {
             settings: Settings::load(),
             activities: Activities::default(),
             countdown: Countdown::default(),
-            media: Media::start(notify_media(window)),
+            media: Media::start(notifier(window, WM_MEDIA_CHANGED)),
             track: None,
             clips: clipboard::History::default(),
             tab: Tab::Home,
@@ -130,6 +142,9 @@ impl App {
             front: Front::Window,
             front_program: None,
             autostart: autostart::is_on(),
+            signals: signals::start(notifier(window, WM_SIGNAL)),
+            battery: Battery::read(),
+            screen_on: true,
             shown: None,
             front_hook: HWINEVENTHOOK::default(),
         };
@@ -150,12 +165,12 @@ impl App {
         // Something short-lived, unlike a running timer or a playing song.
         let event = self.activities.current(now).is_some_and(|activity| activity.expires.is_some());
         let small = presence != Presence::Full && !(event && presence != Presence::Gone);
-        let visible = self.summoned || !small || presence == Presence::Small;
+        let visible = self.screen_on && (self.summoned || !small || presence == Presence::Small);
         self.notch.hover_delay = if self.summoned { Some(0) } else { self.settings.hover.delay() };
         let inside = self.inside || self.summoned;
         // Closes smoothly before it goes away.
         let busy = matches!(self.notch.phase(), Phase::Opening | Phase::Open | Phase::Closing);
-        self.notch.update(inside, visible || busy, now);
+        self.notch.update(inside, visible || busy && self.screen_on, now);
         if !visible && self.notch.phase() == Phase::Resting {
             self.notch.update(inside, false, now);
         }
@@ -176,9 +191,9 @@ impl App {
             self.activities.clear("timer");
         }
         let (time, date, until_minute) = system::clock();
-        let (icon, text) = match self.activities.current(now) {
-            Some(activity) => (activity.icon, activity.text.clone()),
-            None => ("", time.clone()),
+        let (icon, text, level) = match self.activities.current(now) {
+            Some(activity) => (activity.icon, activity.text.clone(), activity.level),
+            None => ("", time.clone(), None),
         };
         let openness = self.notch.openness(now);
         let mut wakes = vec![self.notch.next_wake(now), self.countdown.next_wake(now), self.activities.next_wake()];
@@ -208,7 +223,8 @@ impl App {
         let hover = if self.inside { panel::hit(&items, self.pointer) } else { None };
 
         let accent = self.settings.accent.rgb();
-        let frame = Frame { small, accent, openness, eyes, big_eyes: self.tab == Tab::Home, icon, text, items, hover };
+        let frame =
+            Frame { small, accent, openness, eyes, big_eyes: self.tab == Tab::Home, icon, text, level, items, hover };
         if self.shown.as_ref() != Some(&frame) {
             // A failed draw is tried again on the next wake.
             let drawn = self.renderer.draw(self.window, self.center_x, self.top, &frame, self.shown.as_ref()).is_ok();
@@ -237,7 +253,57 @@ impl App {
 
     fn show(&mut self, id: &'static str, icon: &'static str, text: &str, priority: Priority, lasts: Option<Duration>) {
         let expires = lasts.map(|time| system::now() + time.as_millis() as u64);
-        self.activities.show(Activity { id, icon, text: text.into(), priority, expires });
+        self.activities.show(Activity { id, icon, text: text.into(), level: None, priority, expires });
+    }
+
+    fn alert(&mut self, alert: Alert, icon: &'static str, text: &str, level: Option<f32>, lasts: Duration) {
+        if !self.settings.muted.contains(&alert) {
+            let priority = if lasts == ALERT { Priority::Alert } else { Priority::Notice };
+            let expires = Some(system::now() + lasts.as_millis() as u64);
+            self.activities.show(Activity { id: alert.saved(), icon, text: text.into(), level, priority, expires });
+        }
+    }
+
+    fn signalled(&mut self) {
+        while let Ok(signal) = self.signals.try_recv() {
+            match signal {
+                Signal::Volume { muted: true, .. } => {
+                    self.alert(Alert::Volume, icon::MUTED, "Muted", None, NOTICE);
+                }
+                Signal::Volume { level, .. } => {
+                    let text = format!("{:.0}%", level * 100.0);
+                    self.alert(Alert::Volume, icon::VOLUME, &text, Some(level), NOTICE);
+                }
+                Signal::Online(true) => self.alert(Alert::Network, icon::ONLINE, "Online", None, NOTICE),
+                Signal::Online(false) => self.alert(Alert::Network, icon::OFFLINE, "Offline", None, NOTICE),
+                Signal::Device { name, connected } => {
+                    let text = if connected { name } else { format!("{name} off") };
+                    self.alert(Alert::Bluetooth, icon::BLUETOOTH, &text, None, DEVICE);
+                }
+            }
+        }
+        self.wake();
+    }
+
+    fn power_changed(&mut self) {
+        let before = std::mem::replace(&mut self.battery, Battery::read());
+        let (Some(before), Some(battery)) = (before, self.battery) else { return };
+        let Some(change) = battery.change_from(before) else { return };
+        let percent = format!("{}%", battery.percent);
+        let level = Some(f32::from(battery.percent) / 100.0);
+        match change {
+            Change::PluggedIn => self.alert(Alert::Battery, icon::CHARGING, &percent, level, DEVICE),
+            Change::Unplugged => self.alert(Alert::Battery, icon::BATTERY, &percent, level, DEVICE),
+            Change::Full => self.alert(Alert::Battery, icon::CHARGING, "Charged", None, DEVICE),
+            Change::Low => self.alert(Alert::Battery, icon::LOW, &format!("Low, {percent}"), None, ALERT),
+        }
+        self.wake();
+    }
+
+    /// Nothing is drawn while the screen is off.
+    fn screen_changed(&mut self, on: bool) {
+        self.screen_on = on;
+        self.wake();
     }
 
     fn click(&mut self, at: (f32, f32)) {
@@ -284,7 +350,7 @@ impl App {
         if let Some(text) = clipboard::read(self.window) {
             self.clips.add(text);
             self.scroll = 0;
-            self.show("copied", icon::COPY, "Copied", Priority::Notice, Some(NOTICE));
+            self.alert(Alert::Copied, icon::COPY, "Copied", None, NOTICE);
             self.wake();
         }
     }
@@ -397,6 +463,9 @@ impl App {
             (Setting::Fullscreen, "Hide in fullscreen".into(), settings.hide_in_fullscreen.label()),
             (Setting::Autostart, "Start with Windows".into(), self.autostart.label()),
         ];
+        for (alert, _, name) in Alert::ALL {
+            rows.push((Setting::Alert(*alert), (*name).into(), (!settings.muted.contains(alert)).label()));
+        }
         if let Some(program) = &self.front_program {
             rows.push((Setting::App, format!("In {program}"), settings.rule(program).label()));
         }
@@ -421,6 +490,7 @@ impl App {
                 self.autostart = autostart::is_on();
                 return;
             }
+            Setting::Alert(alert) => settings.toggle_alert(alert),
             Setting::App => {
                 if let Some(program) = &self.front_program {
                     settings.set_rule(program, settings.rule(program).next());
@@ -476,11 +546,11 @@ fn show_menu(window: HWND) {
     }
 }
 
-/// Wakes the window from the media thread.
-fn notify_media(window: HWND) -> impl Fn() + Send + 'static {
+/// Sends the window a message from any thread.
+fn notifier(window: HWND, message: u32) -> impl Fn() + Send + Sync + 'static {
     let window = window.0 as usize;
     move || unsafe {
-        let _ = PostMessageW(Some(HWND(window as *mut _)), WM_MEDIA_CHANGED, WPARAM(0), LPARAM(0));
+        let _ = PostMessageW(Some(HWND(window as *mut _)), message, WPARAM(0), LPARAM(0));
     }
 }
 
@@ -499,6 +569,11 @@ extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam
         WM_MOUSEWHEEL => with_app(|app| app.wheel((wparam.0 >> 16) as i16 > 0)),
         WM_CLIPBOARDUPDATE => with_app(App::clipboard_changed),
         WM_MEDIA_CHANGED => with_app(App::media_changed),
+        WM_SIGNAL => with_app(App::signalled),
+        WM_POWERBROADCAST => {
+            power_broadcast(wparam, lparam);
+            return LRESULT(1);
+        }
         WM_MOUSELEAVE => with_app(App::pointer_left),
         WM_DISPLAYCHANGE | WM_DPICHANGED => with_app(App::display_changed),
         WM_TIMECHANGE => with_app(App::wake),
@@ -521,6 +596,19 @@ extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
     LRESULT(0)
+}
+
+fn power_broadcast(wparam: WPARAM, lparam: LPARAM) {
+    if wparam.0 as u32 == PBT_APMPOWERSTATUSCHANGE {
+        with_app(App::power_changed);
+    }
+    if wparam.0 as u32 == PBT_POWERSETTINGCHANGE {
+        // SAFETY: Windows passes this structure with this message.
+        let Some(setting) = (unsafe { (lparam.0 as *const POWERBROADCAST_SETTING).as_ref() }) else { return };
+        if setting.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
+            with_app(|app| app.screen_changed(setting.Data[0] != 0));
+        }
+    }
 }
 
 extern "system" fn on_window_event(_: HWINEVENTHOOK, event: u32, window: HWND, object: i32, _: i32, _: u32, _: u32) {
@@ -570,6 +658,8 @@ fn run() -> Result<()> {
         TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         // Fails when signing in before the taskbar exists; TaskbarCreated tries again.
         let _ = tray::add(window, WM_TRAY);
+        let _ =
+            RegisterPowerSettingNotification(window.into(), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         // Another app may own the shortcut; the tray icon still works.
         let _ = RegisterHotKey(Some(window), HOTKEY, MOD_WIN | MOD_ALT | MOD_NOREPEAT, u32::from(b'N'));
         SetWinEventHook(

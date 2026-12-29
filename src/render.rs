@@ -48,6 +48,7 @@ pub struct Frame {
     /// Shown while resting.
     pub icon: &'static str,
     pub text: String,
+    pub level: Option<f32>,
     /// Shown while open.
     pub items: Vec<Item>,
     pub hover: Option<usize>,
@@ -188,6 +189,13 @@ impl Renderer {
         if !frame.icon.is_empty() {
             self.text(frame.icon, &self.icon, (left, 0.0, left + 20.0, height), WHITE, resting);
             left += 22.0;
+        }
+        if let Some(level) = frame.level {
+            let (start, end, middle) = (left + 4.0, width - 56.0, height / 2.0);
+            let bar = |end, color| self.fill((start, middle - 2.0, end, middle + 2.0), 2.0, color, resting);
+            bar(end, HOVER);
+            bar(start + (end - start) * level.clamp(0.0, 1.0), tint(frame.accent));
+            left = end;
         }
         self.text(&frame.text, &self.small, (left, 0.0, width - 12.0, height), WHITE, resting);
         if panel > 0.0 {

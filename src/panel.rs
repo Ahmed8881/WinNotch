@@ -1,6 +1,9 @@
 //! What the open notch contains, as a flat list the renderer draws and clicks are matched against.
 
-use crate::media::{Command, Track};
+use crate::{
+    media::{Command, Track},
+    settings::Alert,
+};
 
 /// Left, top, right, bottom, at 100% scale.
 pub type Area = (f32, f32, f32, f32);
@@ -38,6 +41,14 @@ pub mod icon {
     pub const PAUSE: &str = "\u{E769}";
     pub const NEXT: &str = "\u{E893}";
     pub const ALERT: &str = "\u{E7BA}";
+    pub const VOLUME: &str = "\u{E767}";
+    pub const MUTED: &str = "\u{E74F}";
+    pub const BATTERY: &str = "\u{E83F}";
+    pub const CHARGING: &str = "\u{E83E}";
+    pub const LOW: &str = "\u{E851}";
+    pub const ONLINE: &str = "\u{E774}";
+    pub const OFFLINE: &str = "\u{F384}";
+    pub const BLUETOOTH: &str = "\u{E702}";
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,6 +70,7 @@ pub enum Setting {
     Hover,
     Fullscreen,
     Autostart,
+    Alert(Alert),
     /// The rule for the program in front.
     App,
 }

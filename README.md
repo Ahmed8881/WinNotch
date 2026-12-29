@@ -22,6 +22,8 @@ is used here.
 - **Settings:** when the notch shows (always, small over maximized apps, only on
   the desktop, always small, hidden), rules per app, how it opens, colour, and
   start with Windows.
+- **Alerts:** volume, charger and low battery, internet, Bluetooth devices and
+  copied text. Each can be turned off.
 - **Win+Alt+N** or the tray icon opens it from anywhere, even when hidden.
 
 ## Run

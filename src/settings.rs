@@ -1,6 +1,10 @@
 //! Preferences, saved as `name=value` lines.
 
-use std::{collections::BTreeMap, fs, io, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::PathBuf,
+};
 
 /// A setting with a fixed list of values: how each is saved, and what the user reads.
 pub trait Choice: Copy + PartialEq + 'static {
@@ -126,6 +130,26 @@ impl Accent {
     }
 }
 
+/// Things that may take over the notch for a moment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Alert {
+    Volume,
+    Battery,
+    Network,
+    Bluetooth,
+    Copied,
+}
+
+impl Choice for Alert {
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Volume, "volume", "Volume alerts"),
+        (Self::Battery, "battery", "Battery alerts"),
+        (Self::Network, "network", "Internet alerts"),
+        (Self::Bluetooth, "bluetooth", "Bluetooth alerts"),
+        (Self::Copied, "copied", "Copy alerts"),
+    ];
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub eyes: bool,
@@ -135,6 +159,8 @@ pub struct Settings {
     pub accent: Accent,
     /// By program file name, in lower case.
     pub apps: BTreeMap<String, AppRule>,
+    /// Alerts the user turned off.
+    pub muted: BTreeSet<Alert>,
 }
 
 impl Default for Settings {
@@ -146,6 +172,7 @@ impl Default for Settings {
             hover: Hover::Normal,
             accent: Accent::Cyan,
             apps: BTreeMap::new(),
+            muted: BTreeSet::new(),
         }
     }
 }
@@ -178,6 +205,12 @@ impl Settings {
         }
     }
 
+    pub fn toggle_alert(&mut self, alert: Alert) {
+        if !self.muted.remove(&alert) {
+            self.muted.insert(alert);
+        }
+    }
+
     fn parse(text: &str) -> Self {
         fn set<T: Choice>(setting: &mut T, value: &str) {
             *setting = T::parse(value).unwrap_or(*setting);
@@ -192,6 +225,9 @@ impl Settings {
                 "hover" => set(&mut settings.hover, value),
                 "accent" => set(&mut settings.accent, value),
                 name => {
+                    if let (Some(alert), "false") = (name.strip_prefix("alert:").and_then(Alert::parse), value) {
+                        settings.muted.insert(alert);
+                    }
                     if let (Some(app), Some(rule)) = (name.strip_prefix("app:"), AppRule::parse(value)) {
                         settings.set_rule(app, rule);
                     }
@@ -210,6 +246,9 @@ impl Settings {
             self.hover.saved(),
             self.accent.saved()
         );
+        for alert in &self.muted {
+            text += &format!("alert:{}=false\n", alert.saved());
+        }
         for (app, rule) in &self.apps {
             text += &format!("app:{app}={}\n", rule.saved());
         }
@@ -236,6 +275,7 @@ mod tests {
             ..Settings::default()
         };
         settings.set_rule("game.exe", AppRule::Hide);
+        settings.toggle_alert(Alert::Volume);
         assert_eq!(Settings::parse(&settings.format()), settings);
     }
 
