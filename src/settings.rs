@@ -162,7 +162,11 @@ pub enum Theme {
     Black,
     Midnight,
     Ember,
+    Forest,
+    Violet,
+    Rose,
     Light,
+    Silver,
     Ivory,
     Glass,
 }
@@ -172,7 +176,11 @@ impl Choice for Theme {
         (Self::Black, "black", "Black"),
         (Self::Midnight, "midnight", "Midnight blue"),
         (Self::Ember, "ember", "Ember"),
+        (Self::Forest, "forest", "Forest"),
+        (Self::Violet, "violet", "Violet"),
+        (Self::Rose, "rose", "Rose"),
         (Self::Light, "light", "Light"),
+        (Self::Silver, "silver", "Silver"),
         (Self::Ivory, "ivory", "Ivory"),
         (Self::Glass, "glass", "Clear glass"),
     ];
@@ -194,6 +202,8 @@ pub enum Edge {
     Off,
     On,
     Moving,
+    Two,
+    Breathing,
     Charging,
 }
 
@@ -202,6 +212,8 @@ impl Choice for Edge {
         (Self::Off, "off", "Off"),
         (Self::On, "on", "On"),
         (Self::Moving, "moving", "Moving"),
+        (Self::Two, "two", "Two lights"),
+        (Self::Breathing, "breathing", "Breathing"),
         (Self::Charging, "charging", "While charging"),
     ];
 }
@@ -297,6 +309,9 @@ pub enum EyeStyle {
     Round,
     Square,
     Wide,
+    Toy,
+    Amber,
+    Cat,
 }
 
 impl Choice for EyeStyle {
@@ -305,6 +320,9 @@ impl Choice for EyeStyle {
         (Self::Round, "round", "Round"),
         (Self::Square, "square", "Square"),
         (Self::Wide, "wide", "Wide"),
+        (Self::Toy, "toy", "Toy"),
+        (Self::Amber, "amber", "Amber"),
+        (Self::Cat, "cat", "Cat"),
     ];
 }
 
@@ -382,11 +400,123 @@ impl Choice for Language {
     ];
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EdgeSpeed {
+    Slow,
+    Normal,
+    Fast,
+}
+
+impl Choice for EdgeSpeed {
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Slow, "slow", "Slow"), (Self::Normal, "normal", "Normal"), (Self::Fast, "fast", "Fast")];
+}
+
+impl EdgeSpeed {
+    /// Milliseconds to go round once.
+    pub fn lap(self) -> u64 {
+        match self {
+            Self::Slow => 8000,
+            Self::Normal => 4000,
+            Self::Fast => 2000,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Bear,
+    Cat,
+    Dog,
+    Bunny,
+    Fox,
+    Panda,
+    Penguin,
+}
+
+impl Choice for Kind {
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Bear, "bear", "Bear"),
+        (Self::Cat, "cat", "Cat"),
+        (Self::Dog, "dog", "Dog"),
+        (Self::Bunny, "bunny", "Bunny"),
+        (Self::Fox, "fox", "Fox"),
+        (Self::Panda, "panda", "Panda"),
+        (Self::Penguin, "penguin", "Penguin"),
+    ];
+}
+
+/// How often the pet says something.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Talk {
+    Never,
+    Calm,
+    Playful,
+}
+
+impl Choice for Talk {
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Never, "never", "Never"), (Self::Calm, "calm", "Now and then"), (Self::Playful, "playful", "Often")];
+}
+
+impl Talk {
+    pub fn minutes(self) -> u64 {
+        match self {
+            Self::Never => 0,
+            Self::Calm => 60,
+            Self::Playful => 15,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Every {
+    Never,
+    Half,
+    Hour,
+    Long,
+    TwoHours,
+}
+
+impl Choice for Every {
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Never, "never", "Never"),
+        (Self::Half, "30", "30 minutes"),
+        (Self::Hour, "60", "Hour"),
+        (Self::Long, "90", "90 minutes"),
+        (Self::TwoHours, "120", "2 hours"),
+    ];
+}
+
+impl Every {
+    pub fn minutes(self) -> u64 {
+        match self {
+            Self::Never => 0,
+            Self::Half => 30,
+            Self::Hour => 60,
+            Self::Long => 90,
+            Self::TwoHours => 120,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Face {
+    Digital,
+    Analog,
+}
+
+impl Choice for Face {
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Digital, "digital", "Digital"), (Self::Analog, "analog", "Analog")];
+}
+
 /// A page of the settings window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Page {
     General,
     Look,
+    Companion,
     Notch,
     Alerts,
     Privacy,
@@ -400,6 +530,9 @@ pub enum Setting {
     Eyes,
     EyeStyle,
     Pet,
+    Kind,
+    OwnColours,
+    Talk,
     Accent,
     Theme,
     Opacity,
@@ -407,6 +540,7 @@ pub enum Setting {
     Corners,
     Shape,
     Edge,
+    EdgeSpeed,
     Size,
     Display,
     Hover,
@@ -416,10 +550,15 @@ pub enum Setting {
     Music,
     Lyrics,
     Timers,
+    ShowTime,
     ShowDate,
     Seconds,
+    Face,
     Clock,
     Greetings,
+    Water,
+    Breaks,
+    ShowCopied,
     Language,
     ScreenTime,
     Forget,
@@ -438,15 +577,20 @@ pub const FIELDS: &[(Setting, &str, Page, &str)] = &[
     (Setting::Language, "language", Page::General, "Language"),
     (Setting::Hover, "hover", Page::General, "Open with"),
     (Setting::Clock, "clock", Page::General, "Clock"),
+    (Setting::Face, "face", Page::General, "Clock face"),
     (Setting::Greetings, "greetings", Page::General, "Greet me"),
     (Setting::Theme, "theme", Page::Look, "Theme"),
     (Setting::Accent, "accent", Page::Look, "Colour"),
-    (Setting::Eyes, "eyes", Page::Look, "Robotic eyes"),
-    (Setting::EyeStyle, "eye_style", Page::Look, "Eye style"),
-    (Setting::Pet, "pet", Page::Look, "Pet instead of eyes"),
+    (Setting::Eyes, "eyes", Page::Companion, "Robotic eyes"),
+    (Setting::EyeStyle, "eye_style", Page::Companion, "Eye style"),
+    (Setting::Pet, "pet", Page::Companion, "Pet instead of eyes"),
+    (Setting::Kind, "kind", Page::Companion, "Which pet"),
+    (Setting::OwnColours, "own_colours", Page::Companion, "Pet in its own colours"),
+    (Setting::Talk, "talk", Page::Companion, "Pet talks"),
     (Setting::Opacity, "opacity", Page::Look, "Background"),
     (Setting::Outline, "outline", Page::Look, "Outline"),
     (Setting::Edge, "edge", Page::Look, "Edge light"),
+    (Setting::EdgeSpeed, "edge_speed", Page::Look, "Edge light speed"),
     (Setting::Corners, "corners", Page::Look, "Corners"),
     (Setting::Size, "size", Page::Look, "Size"),
     (Setting::Visibility, "visibility", Page::Notch, "Show the notch"),
@@ -458,6 +602,7 @@ pub const FIELDS: &[(Setting, &str, Page, &str)] = &[
     (Setting::Music, "music", Page::Notch, "Music on the notch"),
     (Setting::Lyrics, "lyrics", Page::Notch, "Lyrics from lrclib.net"),
     (Setting::Timers, "timers", Page::Notch, "Timers on the notch"),
+    (Setting::ShowTime, "show_time", Page::Notch, "Time on the notch"),
     (Setting::ShowDate, "show_date", Page::Notch, "Date on the notch"),
     (Setting::Seconds, "seconds", Page::Notch, "Seconds on the notch"),
     (Setting::Alert(Alert::Volume), "alert:volume", Page::Alerts, "Volume alerts"),
@@ -465,6 +610,10 @@ pub const FIELDS: &[(Setting, &str, Page, &str)] = &[
     (Setting::Alert(Alert::Network), "alert:network", Page::Alerts, "Internet alerts"),
     (Setting::Alert(Alert::Bluetooth), "alert:bluetooth", Page::Alerts, "Bluetooth alerts"),
     (Setting::Alert(Alert::Copied), "alert:copied", Page::Alerts, "Copy alerts"),
+    (Setting::ShowCopied, "show_copied", Page::Alerts, "Show copied text"),
+    (Setting::Alert(Alert::Screenshot), "alert:screenshot", Page::Alerts, "Screenshot alerts"),
+    (Setting::Water, "water", Page::Alerts, "Drink water every"),
+    (Setting::Breaks, "breaks", Page::Alerts, "Take a break every"),
     (Setting::Forget, "forget", Page::Privacy, "Forget copied text"),
     (Setting::ScreenTime, "screen_time", Page::Privacy, "Count screen time"),
     (Setting::WeeklyBackup, "weekly_backup", Page::Backup, "Back up every week"),
@@ -478,6 +627,7 @@ pub enum Alert {
     Network,
     Bluetooth,
     Copied,
+    Screenshot,
 }
 
 impl Alert {
@@ -489,6 +639,7 @@ impl Alert {
             Self::Network => "network",
             Self::Bluetooth => "bluetooth",
             Self::Copied => "copied",
+            Self::Screenshot => "screenshot",
         }
     }
 }
@@ -498,6 +649,15 @@ pub struct Settings {
     pub eyes: bool,
     pub eye_style: EyeStyle,
     pub pet: bool,
+    pub kind: Kind,
+    pub own_colours: bool,
+    pub talk: Talk,
+    pub water: Every,
+    pub breaks: Every,
+    pub show_copied: bool,
+    pub face: Face,
+    pub show_time: bool,
+    pub edge_speed: EdgeSpeed,
     pub visibility: Visibility,
     pub hide_in_fullscreen: bool,
     pub events_when_hidden: bool,
@@ -525,7 +685,7 @@ pub struct Settings {
     pub size: Size,
     pub display: Display,
     /// Which alerts are shown, in the order of `Alert`.
-    pub alerts: [bool; 5],
+    pub alerts: [bool; 6],
     /// By program file name, in lower case.
     pub apps: BTreeMap<String, AppRule>,
 }
@@ -536,6 +696,15 @@ impl Default for Settings {
             eyes: true,
             eye_style: EyeStyle::Robot,
             pet: false,
+            kind: Kind::Cat,
+            own_colours: true,
+            talk: Talk::Calm,
+            water: Every::TwoHours,
+            breaks: Every::Never,
+            show_copied: true,
+            face: Face::Digital,
+            show_time: true,
+            edge_speed: EdgeSpeed::Normal,
             visibility: Visibility::Smart,
             hide_in_fullscreen: true,
             events_when_hidden: true,
@@ -561,7 +730,7 @@ impl Default for Settings {
             edge: Edge::Off,
             size: Size::Normal,
             display: Display::Main,
-            alerts: [true; 5],
+            alerts: [true; 6],
             apps: BTreeMap::new(),
         }
     }
@@ -605,6 +774,15 @@ impl Settings {
             Setting::Eyes => &mut self.eyes,
             Setting::EyeStyle => &mut self.eye_style,
             Setting::Pet => &mut self.pet,
+            Setting::Kind => &mut self.kind,
+            Setting::OwnColours => &mut self.own_colours,
+            Setting::Talk => &mut self.talk,
+            Setting::Water => &mut self.water,
+            Setting::Breaks => &mut self.breaks,
+            Setting::ShowCopied => &mut self.show_copied,
+            Setting::Face => &mut self.face,
+            Setting::ShowTime => &mut self.show_time,
+            Setting::EdgeSpeed => &mut self.edge_speed,
             Setting::Opacity => &mut self.opacity,
             Setting::Outline => &mut self.outline,
             Setting::Edge => &mut self.edge,

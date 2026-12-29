@@ -100,13 +100,13 @@ use notch::{Notch, Phase};
 use notes::Notes;
 use panel::{icon, Action, Row, Tab, View};
 use pet::Mood;
-use render::{Frame, Renderer};
+use render::{Frame, Glow, Renderer};
 use screentime::ScreenTime;
-use settings::{Alert, AppRule, Choice, Display, Edge, Forget, Page, Pick, Setting, Settings, Shape, FIELDS};
+use settings::{Alert, AppRule, Choice, Display, Edge, Face, Forget, Page, Pick, Setting, Settings, Shape, FIELDS};
 use shelf::Shelf;
 use signals::Signal;
 use sounds::Sounds;
-use timers::{Stopwatch, Water};
+use timers::{Glasses, Reminder, Stopwatch};
 use transfer::Transfer;
 use units::Units;
 use usage::{Summary, Usage};
@@ -159,7 +159,12 @@ struct App {
     /// Focus rounds: `Some(true)` is work, `Some(false)` a break.
     focus: Option<bool>,
     stopwatch: Stopwatch,
-    water: Water,
+    water: Reminder,
+    breaks: Reminder,
+    talk: Reminder,
+    glasses: Glasses,
+    /// How many things the pet has said.
+    said: u64,
     screen_time: ScreenTime,
     /// When screen time was last written to disk.
     screen_time_saved: u64,
@@ -256,7 +261,11 @@ impl App {
             units: Units::default(),
             focus: None,
             stopwatch: Stopwatch::default(),
-            water: Water::default(),
+            water: Reminder::default(),
+            breaks: Reminder::default(),
+            talk: Reminder::default(),
+            glasses: Glasses::load(),
+            said: now / 1000,
             screen_time: ScreenTime::load(),
             screen_time_saved: now,
             monitor: Monitor::default(),
@@ -329,6 +338,24 @@ impl App {
             }
         }
         self.transfer.take_if(|transfer| transfer.idle_at() <= now);
+        self.water.set(self.settings.water.minutes(), now);
+        self.breaks.set(self.settings.breaks.minutes(), now);
+        self.talk.set(if self.settings.pet { self.settings.talk.minutes() } else { 0 }, now);
+        // Being away is a break too, and nobody is there to read the others.
+        if system::idle() > 5 * 60_000 {
+            for reminder in [&mut self.water, &mut self.breaks, &mut self.talk] {
+                if reminder.next_wake().is_some_and(|at| at <= now) {
+                    reminder.restart(now);
+                }
+            }
+        }
+        if self.breaks.due(now) {
+            self.show("break", icon::HELLO, "Time for a break", Priority::Alert, Some(ALERT));
+        }
+        if self.talk.due(now) {
+            self.said += 1;
+            self.show("pet", "", pet::words(self.said), Priority::Notice, Some(DEVICE));
+        }
         if self.water.due(now) {
             self.show("water", icon::WATER, "Drink water", Priority::Alert, Some(ALERT));
         }
@@ -394,7 +421,16 @@ impl App {
                 now + left
             });
             let idle = self.transfer.as_ref().map(Transfer::idle_at);
-            let wakes = [idle, self.countdown.ends_at(), self.water.next_wake(), self.save_at, reminder, forget_at];
+            let wakes = [
+                idle,
+                self.countdown.ends_at(),
+                self.water.next_wake(),
+                self.breaks.next_wake(),
+                self.talk.next_wake(),
+                self.save_at,
+                reminder,
+                forget_at,
+            ];
             self.sleep_until(wakes.into_iter().flatten().min(), now);
             return;
         }
@@ -415,6 +451,8 @@ impl App {
         }
         let (icon, text, level) = match self.activities.current(now) {
             Some(activity) => (activity.icon, activity.text.clone(), activity.level),
+            None if !self.settings.show_time && !self.settings.show_date => ("", String::new(), None),
+            None if !self.settings.show_time => ("", system::short_date(), None),
             None if self.settings.show_date => ("", format!("{time}   {}", system::short_date()), None),
             None => ("", time.clone(), None),
         };
@@ -423,7 +461,8 @@ impl App {
         } else {
             // Room for longer texts, up to a point.
             let extra = text.chars().count().saturating_sub(11) as f32 * 8.0;
-            ((render::RESTING.0 + extra).min(400.0), render::RESTING.1)
+            let width = if text.is_empty() { 92.0 } else { (render::RESTING.0 + extra).min(400.0) };
+            (width, render::RESTING.1)
         };
         let openness = self.notch.openness(now);
         let mut wakes = vec![self.notch.next_wake(now), self.countdown.next_wake(now), self.activities.next_wake()];
@@ -432,6 +471,8 @@ impl App {
             forget_at,
             self.save_at,
             self.water.next_wake(),
+            self.breaks.next_wake(),
+            self.talk.next_wake(),
             measured,
             next_line.map(|left| now + left),
             self.transfer.as_ref().map(Transfer::idle_at),
@@ -453,13 +494,17 @@ impl App {
                 eyes: face,
                 time: &time,
                 date: &date,
+                dial: (self.settings.face == Face::Analog).then(|| {
+                    let minute = minute.rem_euclid(12 * 60) as f32;
+                    (minute / 720.0, minute % 60.0 / 60.0)
+                }),
                 track: self.track.as_ref(),
                 lyrics: self.settings.lyrics.then(|| line.as_deref().unwrap_or("...")),
                 countdown: &self.countdown.text(now),
                 focus: self.focus.is_some(),
                 stopwatch: self.stopwatch.text(now).as_deref(),
                 stopwatch_runs: self.stopwatch.running(),
-                water: &self.water.label(),
+                water: &format!("+1 water ({})", self.glasses.today(minute.div_euclid(24 * 60))),
                 clips: self.clips.items(),
                 settings: &settings,
                 scroll: self.scroll,
@@ -509,17 +554,20 @@ impl App {
         };
         let hover = if self.inside { panel::hit(&items, self.pointer) } else { None };
 
-        const LAP: u64 = 4000;
         let charging = self.battery.is_some_and(|battery| battery.plugged_in);
+        let lap = self.settings.edge_speed.lap();
+        let place = (now % lap) as f32 / lap as f32;
         let edge = match self.settings.edge {
-            Edge::Moving => {
-                wakes.push(Some(now + 50));
-                Some(Some((now % LAP) as f32 / LAP as f32))
-            }
-            Edge::On => Some(None),
-            Edge::Charging if charging => Some(None),
-            Edge::Off | Edge::Charging => None,
+            Edge::Off => None,
+            Edge::Charging if !charging => None,
+            Edge::On | Edge::Charging => Some(Glow::All(1.0)),
+            Edge::Moving => Some(Glow::At(place)),
+            Edge::Two => Some(Glow::Two(place)),
+            Edge::Breathing => Some(Glow::All(0.55 - 0.45 * (place * std::f32::consts::TAU).cos())),
         };
+        if matches!(self.settings.edge, Edge::Moving | Edge::Two | Edge::Breathing) {
+            wakes.push(Some(now + 50));
+        }
         let frame = Frame {
             rest,
             accent: self.settings.accent.rgb(),
@@ -529,7 +577,8 @@ impl App {
             outline: self.settings.outline,
             corners: self.settings.corners.radius(),
             eye_style: self.settings.eye_style,
-            pet: self.settings.pet.then(|| self.mood(openness, now)),
+            pet: self.settings.pet.then(|| (self.mood(openness, now), self.settings.kind)),
+            dyed: !self.settings.own_colours,
             edge,
             openness,
             eyes,
@@ -593,6 +642,14 @@ impl App {
             18..=22 => (2, "Good evening"),
             _ => return,
         };
+        let (_, month, day) = dates::to_civil(minute.div_euclid(24 * 60));
+        let text = match (month, day) {
+            (1, 1) => "Happy New Year",
+            (2, 14) => "Happy Valentine's Day",
+            (10, 31) => "Happy Halloween",
+            (12, 25) => "Merry Christmas",
+            _ => text,
+        };
         let greeting = Some((minute.div_euclid(24 * 60), part));
         if self.settings.greetings && self.greeted != greeting {
             self.greeted = greeting;
@@ -611,14 +668,9 @@ impl App {
         if self.settings.shows(alert) {
             let priority = if lasts == ALERT { Priority::Alert } else { Priority::Notice };
             let expires = Some(system::now() + lasts.as_millis() as u64);
-            self.activities.show(Activity {
-                id: alert.id(),
-                icon,
-                text: lang::tr(text).into(),
-                level,
-                priority,
-                expires,
-            });
+            // Copied text is the user's own.
+            let text = if alert == Alert::Copied { text } else { lang::tr(text) };
+            self.activities.show(Activity { id: alert.id(), icon, text: text.into(), level, priority, expires });
         }
     }
 
@@ -791,7 +843,12 @@ impl App {
                 }
             }
             Action::Stopwatch => self.stopwatch.toggle(system::now()),
-            Action::Water => self.water.change(system::now()),
+            Action::Water => {
+                let saved = self.glasses.add(system::local_minutes().div_euclid(24 * 60));
+                self.water.restart(system::now());
+                self.activities.clear("water");
+                self.report_save(saved);
+            }
             Action::ScreenLimit => {
                 self.screen_time.change_limit();
                 self.save_screen_time();
@@ -863,13 +920,19 @@ impl App {
     }
 
     fn clipboard_changed(&mut self) {
-        if let Some(text) = clipboard::read(self.window) {
+        if let Some(text) = clipboard::read(self.window).filter(|text| !text.trim().is_empty()) {
+            let shown =
+                if self.settings.show_copied { panel::first_line(&text) } else { lang::tr("Copied").to_owned() };
             if self.settings.forget != Forget::Off {
                 self.clips.add(text);
                 self.copied_at = system::now();
             }
             self.scroll = 0;
-            self.alert(Alert::Copied, icon::COPY, "Copied", None, NOTICE);
+            self.alert(Alert::Copied, icon::COPY, &shown, None, DEVICE);
+            self.wake();
+        } else if let Some(screenshot) = clipboard::picture() {
+            let text = if screenshot { "Screenshot taken" } else { "Picture copied" };
+            self.alert(Alert::Screenshot, icon::CAMERA, text, None, DEVICE);
             self.wake();
         }
     }
@@ -1330,7 +1393,7 @@ impl App {
 
     /// The few on the notch itself.
     fn quick_rows(&self) -> Vec<Row> {
-        let settings = [Setting::Eyes, Setting::Pet, Setting::Theme, Setting::Visibility];
+        let settings = [Setting::Eyes, Setting::Pet, Setting::Kind, Setting::Theme];
         settings.into_iter().filter_map(|setting| self.row(setting)).collect()
     }
 

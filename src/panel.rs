@@ -104,6 +104,7 @@ pub mod icon {
     pub const LOW: &str = "\u{E851}";
     pub const ONLINE: &str = "\u{E774}";
     pub const OFFLINE: &str = "\u{F384}";
+    pub const CAMERA: &str = "\u{E722}";
     pub const HELLO: &str = "\u{E76E}";
     pub const BLUETOOTH: &str = "\u{E702}";
 }
@@ -209,6 +210,8 @@ pub enum Look {
     GlyphOff,
     Emoji,
     EmojiSmall,
+    /// A clock with hands: hours and minutes, each a part of a full turn.
+    Dial(f32, f32),
     /// A square of cells for a camera to read, 1 for dark.
     Code,
     /// A plain background.
@@ -242,6 +245,8 @@ pub struct View<'a> {
     pub eyes: bool,
     pub time: &'a str,
     pub date: &'a str,
+    /// Hands instead of digits.
+    pub dial: Option<(f32, f32)>,
     pub track: Option<&'a Track>,
     /// The line being sung, when lyrics are on.
     pub lyrics: Option<&'a str>,
@@ -266,7 +271,13 @@ pub fn items(view: &View) -> Vec<Item> {
     match view.tab {
         Tab::Home => {
             let top = if view.eyes { 144.0 } else { 90.0 };
-            list.push(label(top, 48.0, Look::Heading, view.time));
+            match view.dial {
+                Some((hours, minutes)) => {
+                    let area = (WIDTH / 2.0 - 24.0, top, WIDTH / 2.0 + 24.0, top + 48.0);
+                    list.push(Item { area, look: Look::Dial(hours, minutes), text: String::new(), action: None });
+                }
+                None => list.push(label(top, 48.0, Look::Heading, view.time)),
+            }
             list.push(label(top + 48.0, 26.0, Look::Muted, view.date));
         }
         Tab::Media => match view.track {
@@ -464,6 +475,7 @@ mod tests {
             eyes: true,
             time: "1:00",
             date: "today",
+            dial: None,
             track,
             lyrics: Some("la"),
             countdown: "0:00",

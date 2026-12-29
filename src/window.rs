@@ -33,9 +33,10 @@ const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYS
 const ROWS: usize = 9;
 const SITE: &str = "https://ahmed8881.github.io/WinNotch/";
 const SOURCE: &str = "https://github.com/Ahmed8881/WinNotch";
-const PAGES: [(Page, &str, &str); 7] = [
+const PAGES: [(Page, &str, &str); 8] = [
     (Page::General, "\u{E713}", "General"),
     (Page::Look, "\u{E790}", "Look"),
+    (Page::Companion, "\u{E76E}", "Eyes and pet"),
     (Page::Notch, "\u{E7F4}", "Notch"),
     (Page::Alerts, "\u{EA8F}", "Alerts"),
     (Page::Privacy, "\u{E72E}", "Privacy"),
@@ -143,7 +144,7 @@ pub fn refresh() {
         window.scroll = window.scroll.min(rows.len().saturating_sub(ROWS));
         window.items = items(page, &rows, window.scroll);
     });
-    let dark = windows::core::BOOL::from(!matches!(theme, Theme::Light | Theme::Ivory));
+    let dark = windows::core::BOOL::from(!matches!(theme, Theme::Light | Theme::Silver | Theme::Ivory));
     unsafe {
         // Older versions of Windows 10 do not know this one, and keep a light title bar.
         let _ = DwmSetWindowAttribute(handle, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark).cast(), 4);
