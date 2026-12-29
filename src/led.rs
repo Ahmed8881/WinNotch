@@ -46,6 +46,7 @@ pub fn paint_as(
         EyeStyle::Wide => (7.0, 3.5, 3.0),
         EyeStyle::Toy | EyeStyle::Amber | EyeStyle::Cat => (6.0, 6.5, 6.0),
     };
+    let lifelike = matches!(style, EyeStyle::Toy | EyeStyle::Amber | EyeStyle::Cat);
     let eye_h = (tall * (1.0 - pose.lid)).max(0.7) * scale;
     let eye_w = width * scale;
     let radius = eye_h.min(round * scale);
@@ -71,6 +72,8 @@ pub fn paint_as(
                 None => (led, glow),
             };
             let light = coverage(distance).max(glow * glow * 0.4) * lid;
+            // Only lights need a dark screen behind them.
+            let visor = if lifelike { light } else { visor };
             canvas.pixels[row * canvas.width + column] = blend(light, visor, color, canvas.back);
         }
     }
