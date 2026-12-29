@@ -19,7 +19,10 @@ is used here.
 - **Timer:** 1, 5, 10 or 25 minutes, counting down in the closed notch.
 - **Clipboard:** the last 20 texts you copied, in memory only. Skips anything a
   password manager marks as private.
-- Hides when another app is fullscreen.
+- **Settings:** when the notch shows (always, small over maximized apps, only on
+  the desktop, always small, hidden), rules per app, how it opens, colour, and
+  start with Windows.
+- **Win+Alt+N** or the tray icon opens it from anywhere, even when hidden.
 
 ## Run
 
