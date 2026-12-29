@@ -13,6 +13,7 @@ mod countdown;
 mod dates;
 mod editor;
 mod eyes;
+mod glass;
 mod lang;
 mod led;
 mod links;
@@ -65,16 +66,16 @@ use windows::{
             Ole::OleInitialize,
             Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING},
             SystemServices::*,
-            Threading::{CreateMutexW, WaitForSingleObject},
+            Threading::{CreateMutexW, GetCurrentProcess, TerminateProcess, WaitForSingleObject},
         },
         UI::{
             Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK},
             Controls::WM_MOUSELEAVE,
             HiDpi::*,
             Input::KeyboardAndMouse::{
-                GetKeyState, RegisterHotKey, TrackMouseEvent, MOD_ALT, MOD_NOREPEAT, MOD_WIN, TME_LEAVE,
-                TRACKMOUSEEVENT, VIRTUAL_KEY, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_SHIFT, VK_TAB,
-                VK_UP,
+                GetKeyState, RegisterHotKey, TrackMouseEvent, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+                MOD_SHIFT, MOD_WIN, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_DELETE, VK_DOWN, VK_END, VK_HOME,
+                VK_LEFT, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
             },
             Shell::{DragAcceptFiles, HDROP},
             WindowsAndMessaging::*,
@@ -102,7 +103,9 @@ use panel::{icon, Action, Row, Tab, View};
 use pet::Mood;
 use render::{Frame, Glow, Renderer};
 use screentime::ScreenTime;
-use settings::{Alert, AppRule, Choice, Display, Edge, Face, Forget, Page, Pick, Setting, Settings, Shape, FIELDS};
+use settings::{
+    Alert, AppRule, Choice, Display, Edge, Face, Forget, Keys, Motion, Page, Pick, Setting, Settings, Shape, FIELDS,
+};
 use shelf::Shelf;
 use signals::Signal;
 use sounds::Sounds;
@@ -192,6 +195,13 @@ struct App {
     copied_at: u64,
     /// Day and part of the day of the last greeting.
     greeted: Option<(i64, i64)>,
+    /// The first words; the eyes wake up after them.
+    hello: bool,
+    /// Behind the notch, for the glass theme.
+    glass: Option<glass::Glass>,
+    /// What the resting notch showed last, since when, and its width before.
+    said_last: (&'static str, u64, f32, f32),
+    tab_last: (Tab, u64, f32),
     /// Restore was pressed once.
     sure: bool,
     /// The saved files were just replaced, so they must not be overwritten on the way out.
@@ -241,7 +251,7 @@ impl App {
         let (scale, center_x, top) = place(&settings);
         let mut app = Self {
             window,
-            renderer: Renderer::new(scale, render::OPEN)?,
+            renderer: Renderer::new(scale, render::ROOM)?,
             scale,
             center_x,
             top,
@@ -286,6 +296,10 @@ impl App {
             keys_from: HWND::default(),
             copied_at: 0,
             greeted: None,
+            hello: false,
+            glass: None,
+            said_last: ("", 0, 0.0, 0.0),
+            tab_last: (Tab::Home, 0, 0.0),
             sure: false,
             restored: false,
             pressed: None,
@@ -314,6 +328,7 @@ impl App {
             (app.tab, app.summoned) = (Tab::Welcome, true);
         } else {
             app.greet();
+            app.say_hello();
         }
         app.wake();
         Ok(app)
@@ -400,6 +415,7 @@ impl App {
         if self.save_at.is_some_and(|at| at <= now) {
             self.save_typed();
         }
+        self.notch.motion = self.settings.motion;
         self.notch.hover_delay = if self.summoned { Some(0) } else { self.settings.hover.delay() };
         let inside = self.inside || self.summoned || self.typing;
         // Closes smoothly before it goes away.
@@ -410,6 +426,7 @@ impl App {
         }
         if self.notch.phase() == Phase::Hidden {
             if self.shown.take().is_some() {
+                self.glass = None;
                 unsafe {
                     let _ = ShowWindow(self.window, SW_HIDE);
                 }
@@ -449,21 +466,55 @@ impl App {
                 self.show("media", icon::MEDIA, &text, Priority::Media, None);
             }
         }
-        let (icon, text, level) = match self.activities.current(now) {
-            Some(activity) => (activity.icon, activity.text.clone(), activity.level),
-            None if !self.settings.show_time && !self.settings.show_date => ("", String::new(), None),
-            None if !self.settings.show_time => ("", system::short_date(), None),
-            None if self.settings.show_date => ("", format!("{time}   {}", system::short_date()), None),
-            None => ("", time.clone(), None),
+        let current = self.activities.current(now);
+        let hello = self.hello && current.is_some_and(|activity| activity.id == "hello");
+        if self.hello && !hello {
+            self.hello = false;
+            self.eyes = Eyes::waking(now);
+        }
+        // Time and battery make room for the eyes, unless both are wanted.
+        let face = (self.settings.eyes || self.settings.pet) && !hello;
+        let facts = current.is_none() && (!face || self.settings.beside);
+        let (id, icon, text, level) = match current {
+            Some(activity) => (activity.id, activity.icon, activity.text.clone(), activity.level),
+            None if !facts => ("", "", String::new(), None),
+            None => {
+                let date = self.settings.show_date.then(system::short_date);
+                let parts = [self.settings.show_time.then(|| time.clone()), date];
+                ("", "", parts.into_iter().flatten().collect::<Vec<_>>().join("   "), None)
+            }
         };
-        let rest = if small {
-            render::SMALL
+        let battery = self.battery.filter(|_| facts && self.settings.show_battery);
+        let width = if small {
+            render::SMALL.0
+        } else if text.is_empty() && battery.is_none() {
+            render::EYES_ONLY
         } else {
             // Room for longer texts, up to a point.
-            let extra = text.chars().count().saturating_sub(11) as f32 * 8.0;
-            let width = if text.is_empty() { 92.0 } else { (render::RESTING.0 + extra).min(400.0) };
-            (width, render::RESTING.1)
+            let long = text.chars().count() as f32;
+            let extra = (long - 11.0).max(0.0) * 8.0;
+            let width = match self.settings.width {
+                _ if !facts => render::RESTING.0 + extra,
+                settings::Width::Compact => render::RESTING.0 + extra,
+                settings::Width::Wide => 260.0 + extra,
+                settings::Width::Narrow => 148.0 + (long - 8.0).max(0.0) * 7.5,
+                settings::Width::Fit => 46.0 + long * 7.0 + if battery.is_some() { 48.0 } else { 0.0 },
+            };
+            (width + if face { 40.0 } else { 0.0 }).min(400.0)
         };
+        // Something else to show fades in while the notch takes its new width.
+        const FADE: u64 = 220;
+        let ease = |since: u64, length: u64| 1.0 - (1.0 - (now - since).min(length) as f32 / length as f32).powi(3);
+        let still = self.settings.motion == Motion::Still;
+        let (last_id, since, from, to) = self.said_last;
+        let shown_width = from + (to - from) * ease(since, FADE);
+        if last_id != id || to != width {
+            let since = if still || to == 0.0 { 0 } else { now };
+            self.said_last = (id, since, if since == 0 { width } else { shown_width }, width);
+        }
+        let (_, since, from, to) = self.said_last;
+        let fresh = ease(since, FADE);
+        let rest = ((from + (to - from) * fresh).round(), if small { render::SMALL.1 } else { render::RESTING.1 });
         let openness = self.notch.openness(now);
         let mut wakes = vec![self.notch.next_wake(now), self.countdown.next_wake(now), self.activities.next_wake()];
         wakes.extend([
@@ -481,7 +532,20 @@ impl App {
             wakes.push(self.stopwatch.next_wake(now));
         }
         // The thin bar has no room for them until it has grown.
-        let face = self.settings.eyes || self.settings.pet;
+        if fresh < 1.0 {
+            wakes.push(Some(now + notch::FRAME_MS));
+        }
+        let (tab, ..) = self.tab_last;
+        if tab != self.tab {
+            let since = if self.settings.tab_motion && openness == 1.0 { now } else { 0 };
+            let way = if panel::place(self.tab) >= panel::place(tab) { 1.0 } else { -1.0 };
+            self.tab_last = (self.tab, since, way);
+        }
+        let (_, since, way) = self.tab_last;
+        let there = ease(since, FADE);
+        if there < 1.0 {
+            wakes.push(Some(now + notch::FRAME_MS));
+        }
         let eyes = (face && (!small || openness > 0.5)).then(|| {
             let pose = self.eyes.update(self.pointer_from_center(openness, rest), now);
             wakes.push(Some(self.eyes.next_wake(now)));
@@ -568,7 +632,7 @@ impl App {
         if matches!(self.settings.edge, Edge::Moving | Edge::Two | Edge::Breathing) {
             wakes.push(Some(now + 50));
         }
-        let frame = Frame {
+        let mut frame = Frame {
             rest,
             accent: self.settings.accent.rgb(),
             theme: self.settings.theme,
@@ -582,7 +646,13 @@ impl App {
             edge,
             openness,
             eyes,
-            big_eyes: self.tab == Tab::Home,
+            big_eyes: if self.tab == Tab::Home { 1.0 } else { 0.0 },
+            battery,
+            fact: facts,
+            glass: self.glass.is_some(),
+            layout: self.settings.rest,
+            fresh,
+            slide: ((1.0 - there) * 36.0 * way, there),
             icon,
             text,
             level,
@@ -590,6 +660,16 @@ impl App {
             hover,
             focus: self.keys.filter(|_| openness == 1.0),
         };
+        if (self.settings.theme == settings::Theme::Glass) != self.glass.is_some() {
+            // Before Windows 11 there is no blur, and the theme is a little darker instead.
+            self.glass = match self.settings.theme {
+                settings::Theme::Glass if self.shown.as_ref().is_none_or(|shown| shown.theme != frame.theme) => {
+                    glass::Glass::new().ok()
+                }
+                _ => None,
+            };
+            frame.glass = self.glass.is_some();
+        }
         if self.shown.as_ref() != Some(&frame) {
             // A failed draw is tried again on the next wake.
             let drawn = self.renderer.draw(self.window, self.center_x, self.top, &frame, self.shown.as_ref()).is_ok();
@@ -597,6 +677,10 @@ impl App {
                 unsafe {
                     let _ = ShowWindow(self.window, SW_SHOWNOACTIVATE);
                 }
+            }
+            if let Some(glass) = &self.glass {
+                let (area, upper, lower) = self.renderer.body_area(&frame, self.center_x, self.top);
+                let _ = glass.place(self.window, area, upper, lower);
             }
             self.shown = drawn.then_some(frame);
         }
@@ -644,6 +728,7 @@ impl App {
         };
         let (_, month, day) = dates::to_civil(minute.div_euclid(24 * 60));
         let text = match (month, day) {
+            _ if !self.settings.festivals => text,
             (1, 1) => "Happy New Year",
             (2, 14) => "Happy Valentine's Day",
             (10, 31) => "Happy Halloween",
@@ -653,7 +738,23 @@ impl App {
         let greeting = Some((minute.div_euclid(24 * 60), part));
         if self.settings.greetings && self.greeted != greeting {
             self.greeted = greeting;
-            self.show("hello", icon::HELLO, text, Priority::Notice, Some(DEVICE));
+            self.show("hello", icon::HELLO, &self.to_user(text), Priority::Notice, Some(DEVICE));
+        }
+    }
+
+    /// The text in the user's language, with their name when they gave one.
+    fn to_user(&self, text: &str) -> String {
+        match self.settings.name.trim() {
+            "" => lang::tr(text).into(),
+            name => format!("{}, {name}", lang::tr(text)),
+        }
+    }
+
+    /// Greets the user first, and then the eyes wake up.
+    fn say_hello(&mut self) {
+        if self.settings.greetings {
+            self.hello = true;
+            self.show("hello", "", &self.to_user("Hello"), Priority::Alert, Some(DEVICE));
         }
     }
 
@@ -867,7 +968,12 @@ impl App {
                 self.summoned = false;
                 let _ = PostMessageW(Some(self.window), WM_SETTINGS, WPARAM(0), LPARAM(0));
             },
-            Action::Page(_) | Action::Scroll(_) | Action::Visit(_) => {}
+            Action::Page(_)
+            | Action::Choose(..)
+            | Action::Find
+            | Action::Minimize
+            | Action::Close
+            | Action::Visit(_) => {}
             Action::Copy(index) => {
                 let copied =
                     self.clips.items().get(index).is_some_and(|text| clipboard::write(self.window, text).is_ok());
@@ -981,7 +1087,7 @@ impl App {
 
     fn pointer_from_center(&self, openness: f32, rest: (f32, f32)) -> (f32, f32) {
         let Some(point) = system::pointer() else { return (0.0, 0.0) };
-        let middle = self.top + self.renderer.size(openness, rest).cy / 2;
+        let middle = self.top + self.renderer.size(openness, rest, self.settings.shape).cy / 2;
         ((point.x - self.center_x) as f32 / self.scale, (point.y - middle) as f32 / self.scale)
     }
 
@@ -1003,7 +1109,7 @@ impl App {
 
     fn point(&self, lparam: LPARAM) -> (f32, f32) {
         let (x, y) = (lparam.0 as i16, (lparam.0 >> 16) as i16);
-        (f32::from(x) / self.scale, f32::from(y) / self.scale)
+        (f32::from(x) / self.scale - render::shoulder(self.settings.shape), f32::from(y) / self.scale)
     }
 
     fn pointer_left(&mut self) {
@@ -1052,7 +1158,7 @@ impl App {
     fn display_changed(&mut self) {
         let (scale, center_x, top) = place(&self.settings);
         if scale != self.scale {
-            if let Ok(renderer) = Renderer::new(scale, render::OPEN) {
+            if let Ok(renderer) = Renderer::new(scale, render::ROOM) {
                 self.renderer = renderer;
                 self.scale = scale;
             }
@@ -1383,8 +1489,25 @@ impl App {
         let mut settings: Vec<_> =
             FIELDS.iter().filter(|(_, _, on, _)| *on == page).map(|(setting, ..)| *setting).collect();
         match page {
-            Page::General => settings.insert(0, Setting::Autostart),
-            Page::Notch if self.front_program.is_some() => settings.push(Setting::App),
+            Page::General => {
+                settings.insert(0, Setting::Autostart);
+                settings.push(Setting::Degrees);
+            }
+            Page::Notch => {
+                settings.extend([Setting::Name, Setting::Hello]);
+                if self.front_program.is_some() {
+                    settings.push(Setting::App);
+                }
+            }
+            Page::Companion => {
+                settings.retain(|setting| match setting {
+                    Setting::Eyes | Setting::Pet => false,
+                    Setting::EyeStyle => self.settings.eyes && !self.settings.pet,
+                    Setting::Kind | Setting::OwnColours | Setting::Talk => self.settings.pet,
+                    _ => true,
+                });
+                settings.insert(0, Setting::Friend);
+            }
             Page::Backup => settings.extend([Setting::BackUp, Setting::Restore]),
             _ => {}
         }
@@ -1393,7 +1516,8 @@ impl App {
 
     /// The few on the notch itself.
     fn quick_rows(&self) -> Vec<Row> {
-        let settings = [Setting::Eyes, Setting::Pet, Setting::Kind, Setting::Theme];
+        let kind = if self.settings.pet { Setting::Kind } else { Setting::EyeStyle };
+        let settings = [Setting::Friend, kind, Setting::Shape, Setting::Theme];
         settings.into_iter().filter_map(|setting| self.row(setting)).collect()
     }
 
@@ -1401,6 +1525,19 @@ impl App {
         let row = |name: &str, labels, chosen| Row { setting, name: lang::tr(name).into(), labels, chosen, text: None };
         Some(match setting {
             Setting::Autostart => row("Start with Windows", self.autostart.labels(), usize::from(self.autostart)),
+            Setting::Friend => {
+                let chosen = if self.settings.pet {
+                    1
+                } else if self.settings.eyes {
+                    0
+                } else {
+                    2
+                };
+                row("Companion", vec!["Eyes", "Pet", "None"], chosen)
+            }
+            Setting::Degrees => row("Weather units", vec!["°C, km/h", "°F, mph"], usize::from(self.weather.fahrenheit)),
+            Setting::Name => Row { text: Some(self.settings.name.clone()), ..row("Your name", Vec::new(), 0) },
+            Setting::Hello => Row { text: Some(lang::tr("Preview").into()), ..row("Preview greeting", Vec::new(), 0) },
             Setting::App => {
                 let program = self.front_program.as_ref()?;
                 let rule = self.settings.rule(program);
@@ -1422,6 +1559,13 @@ impl App {
         })
     }
 
+    fn call_me(&mut self, name: &str) {
+        // One line of the file, and short enough for the notch.
+        self.settings.name = name.chars().filter(|c| !c.is_control()).take(30).collect();
+        let saved = self.settings.save();
+        self.report_save(saved);
+    }
+
     fn change(&mut self, setting: Setting) {
         if let Some(row) = self.row(setting) {
             self.choose(setting, row.next());
@@ -1435,6 +1579,16 @@ impl App {
         }
         match setting {
             Setting::Eyes | Setting::Pet => self.eyes = Eyes::new(system::now()),
+            Setting::Friend => {
+                (self.settings.eyes, self.settings.pet) = (index != 2, index == 1);
+                self.eyes = Eyes::waking(system::now());
+            }
+            Setting::Degrees => {
+                let saved = self.weather.set_fahrenheit(index == 1);
+                return self.report_save(saved);
+            }
+            Setting::Hello => return self.say_hello(),
+            Setting::Keys => set_keys(self.window, self.settings.keys),
             Setting::Shape | Setting::Size | Setting::Display => self.display_changed(),
             Setting::ScreenTime => self.count_screen_time(),
             Setting::Language => lang::set(self.settings.language),
@@ -1529,6 +1683,21 @@ extern "system" fn on_monitor(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPA
 }
 
 /// Scale, middle and top edge of the notch on the display it belongs on.
+fn set_keys(window: HWND, keys: Keys) {
+    let (with, key) = match keys {
+        Keys::WinAltN => (MOD_WIN | MOD_ALT, u32::from(b'N')),
+        Keys::CtrlAltN => (MOD_CONTROL | MOD_ALT, u32::from(b'N')),
+        Keys::CtrlShiftSpace => (MOD_CONTROL | MOD_SHIFT, u32::from(b' ')),
+        Keys::Off => Default::default(),
+    };
+    unsafe {
+        let _ = UnregisterHotKey(Some(window), HOTKEY);
+        if keys != Keys::Off {
+            let _ = RegisterHotKey(Some(window), HOTKEY, with | MOD_NOREPEAT, key);
+        }
+    }
+}
+
 fn place(settings: &Settings) -> (f32, i32, i32) {
     unsafe {
         let main = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
@@ -1744,7 +1913,7 @@ fn run(after: bool) -> Result<()> {
         let _ =
             RegisterPowerSettingNotification(window.into(), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         // Another app may own the shortcut; the tray icon still works.
-        let _ = RegisterHotKey(Some(window), HOTKEY, MOD_WIN | MOD_ALT | MOD_NOREPEAT, u32::from(b'N'));
+        with_app(|app| set_keys(window, app.settings.keys));
         SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_FOREGROUND,
@@ -1761,6 +1930,9 @@ fn run(after: bool) -> Result<()> {
             DispatchMessageW(&message);
         }
         APP.with(|slot| slot.borrow_mut().take());
+        // Everything is saved. Windows may still be calling us on its own threads about music or
+        // devices, and waiting for normal clean-up while it does sometimes ended in an error.
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
     }
     Ok(())
 }
