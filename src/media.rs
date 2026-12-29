@@ -2,7 +2,10 @@
 //!
 //! Runs on its own thread, asleep until Windows reports a change or the user presses a button.
 
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{
+    mpsc::{channel, Receiver, Sender},
+    Arc,
+};
 
 use windows::{
     core::Result,
@@ -12,9 +15,18 @@ use windows::{
         GlobalSystemMediaTransportControlsSessionManager as Manager,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
     },
+    Win32::{
+        Graphics::Imaging::*,
+        System::{
+            Com::{CoCreateInstance, IStream, CLSCTX_INPROC_SERVER},
+            WinRT::CreateStreamOverRandomAccessStream,
+        },
+    },
 };
 
 use crate::system;
+
+pub const COVER_SIZE: u32 = 112;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track {
@@ -23,13 +35,16 @@ pub struct Track {
     pub playing: bool,
     /// The moment the song would have started had it played without a pause.
     pub started: i64,
+    /// The cover in `0xAARRGGBB`, `COVER_SIZE` pixels wide and high.
+    pub cover: Option<Arc<[u32]>>,
 }
 
 impl Track {
     /// Players report their position with a little jitter.
     fn looks_like(&self, other: &Self) -> bool {
         let near = !self.playing || (self.started - other.started).abs() < 400;
-        near && (&self.title, &self.artist, self.playing) == (&other.title, &other.artist, other.playing)
+        near && (&self.title, &self.artist, self.playing, &self.cover)
+            == (&other.title, &other.artist, other.playing, &other.cover)
     }
 }
 
@@ -42,6 +57,8 @@ pub enum Command {
 
 enum Request {
     Refresh,
+    /// Another song, or its cover arrived.
+    Song,
     Do(Command),
     /// Whether to report jumps within a song, which only lyrics need.
     Positions(bool),
@@ -93,6 +110,7 @@ fn run(inbox: &Receiver<Request>, events: &Sender<Request>, publish: impl Fn(Opt
     let mut watched: Option<Watched> = None;
     let mut shown: Option<Track> = None;
     let mut positions = false;
+    let mut cover = None;
     while let Ok(request) = inbox.recv() {
         // A player can close at any moment, so a failed call only means there is nothing to show.
         let session = manager.GetCurrentSession().ok();
@@ -107,8 +125,12 @@ fn run(inbox: &Receiver<Request>, events: &Sender<Request>, publish: impl Fn(Opt
         }
         if watched.as_ref().map(|w| &w.session) != session.as_ref() {
             watched = session.as_ref().and_then(|s| Watched::new(s, events, positions).ok());
+            cover = session.as_ref().and_then(|s| read_cover(s).ok());
+        } else if let (Request::Song, Some(session)) = (request, &session) {
+            cover = read_cover(session).ok();
         }
         let track = session.and_then(|s| read(&s).ok()).filter(|t| !t.title.is_empty());
+        let track = track.map(|track| Track { cover: cover.clone(), ..track });
         let same = match (&track, &shown) {
             (Some(track), Some(shown)) => track.looks_like(shown),
             (None, None) => true,
@@ -134,7 +156,31 @@ fn read(session: &Session) -> Result<Track> {
         artist: media.Artist()?.to_string(),
         playing,
         started: system::now() as i64 - position,
+        cover: None,
     })
+}
+
+/// Cut to a square and made small right away, as covers can be large.
+fn read_cover(session: &Session) -> Result<Arc<[u32]>> {
+    let picture = session.TryGetMediaPropertiesAsync()?.get()?.Thumbnail()?.OpenReadAsync()?.get()?;
+    unsafe {
+        let stream: IStream = CreateStreamOverRandomAccessStream(&picture)?;
+        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
+        let frame = decoder.GetFrame(0)?;
+        let (mut width, mut height) = (0, 0);
+        frame.GetSize(&mut width, &mut height)?;
+        let side = width.min(height);
+        let square = factory.CreateBitmapClipper()?;
+        let (x, y) = ((width - side) / 2, (height - side) / 2);
+        square.Initialize(&frame, &WICRect { X: x as i32, Y: y as i32, Width: side as i32, Height: side as i32 })?;
+        let small = factory.CreateBitmapScaler()?;
+        small.Initialize(&square, COVER_SIZE, COVER_SIZE, WICBitmapInterpolationModeFant)?;
+        let small = WICConvertBitmapSource(&GUID_WICPixelFormat32bppPBGRA, &small)?;
+        let mut bytes = vec![0; (COVER_SIZE * COVER_SIZE * 4) as usize];
+        small.CopyPixels(std::ptr::null(), COVER_SIZE * 4, &mut bytes)?;
+        Ok(bytes.as_chunks::<4>().0.iter().map(|bytes| u32::from_le_bytes(*bytes)).collect())
+    }
 }
 
 fn press(session: &Session, command: Command) -> Result<bool> {
@@ -160,7 +206,7 @@ impl Watched {
         Ok(Self {
             session: session.clone(),
             media: session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
-                let _ = media.send(Request::Refresh);
+                let _ = media.send(Request::Song);
                 Ok(())
             }))?,
             playback: session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
