@@ -1,7 +1,10 @@
 //! Unit conversion.
 
+use serde_json::Value;
+
 use crate::{
     editor::Editor,
+    net::Topic,
     panel::{self, button, label, Action, Item, Look, WIDTH},
 };
 
@@ -81,6 +84,14 @@ const KINDS: &[(&str, &[Unit])] = &[
     ),
 ];
 
+/// Shown after the fixed kinds. Its values change daily.
+const CURRENCY: &str = "Currency";
+const CURRENCIES: [&str; 20] = [
+    "USD", "EUR", "GBP", "PKR", "INR", "JPY", "CNY", "AED", "SAR", "CAD", "AUD", "CHF", "SGD", "TRY", "NZD", "BRL",
+    "KRW", "BDT", "ZAR", "SEK",
+];
+const FRESH: u64 = 12 * 3_600_000;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Pick {
     Kind,
@@ -102,12 +113,25 @@ pub struct Units {
     from: usize,
     to: usize,
     pick: Option<Pick>,
+    /// How many of each currency one dollar buys.
+    rates: [Option<f64>; CURRENCIES.len()],
+    asked: Option<u64>,
+    failed: bool,
     pub editor: Editor,
 }
 
 impl Default for Units {
     fn default() -> Self {
-        Self { kind: 0, from: 0, to: 1, pick: None, editor: Editor::new("1", false) }
+        Self {
+            kind: 0,
+            from: 0,
+            to: 1,
+            pick: None,
+            rates: [None; CURRENCIES.len()],
+            asked: None,
+            failed: false,
+            editor: Editor::new("1", false),
+        }
     }
 }
 
@@ -127,30 +151,78 @@ impl Units {
         }
     }
 
+    /// The download to make when currencies are on show and the rates are missing or old.
+    pub fn refresh(&mut self, now: u64) -> Option<(Topic, String)> {
+        let fresh = self.asked.is_some_and(|asked| now - asked < FRESH);
+        if self.kind < KINDS.len() || fresh {
+            return None;
+        }
+        (self.asked, self.failed) = (Some(now), false);
+        Some((Topic::Rates, "https://open.er-api.com/v6/latest/USD".into()))
+    }
+
+    pub fn received(&mut self, text: Option<&str>) {
+        let answer = text.and_then(|text| serde_json::from_str::<Value>(text).ok()).unwrap_or_default();
+        self.failed = answer["rates"]["USD"].as_f64().is_none();
+        if self.failed {
+            // Tries again next time.
+            self.asked = None;
+        } else {
+            self.rates = CURRENCIES.map(|code| answer["rates"][code].as_f64().filter(|rate| *rate > 0.0));
+        }
+    }
+
+    fn name(&self, unit: usize) -> &'static str {
+        KINDS.get(self.kind).map_or_else(|| CURRENCIES[unit], |(_, units)| units[unit].0)
+    }
+
+    fn unit(&self, unit: usize) -> Option<Unit> {
+        match KINDS.get(self.kind) {
+            Some((_, units)) => Some(units[unit]),
+            None => self.rates[unit].map(|rate| (CURRENCIES[unit], 1.0 / rate, 0.0)),
+        }
+    }
+
     pub fn items(&self, typing: bool) -> Vec<Item> {
-        let (kind, units) = KINDS[self.kind];
+        let kind = KINDS.get(self.kind).map_or(CURRENCY, |(name, _)| name);
+        let currency = self.kind == KINDS.len();
         if let Some(pick) = self.pick {
             let names: Vec<&str> = match pick {
-                Pick::Kind => KINDS.iter().map(|(name, _)| *name).collect(),
-                _ => units.iter().map(|(name, ..)| *name).collect(),
+                Pick::Kind => KINDS.iter().map(|(name, _)| *name).chain([CURRENCY]).collect(),
+                _ if currency => CURRENCIES.to_vec(),
+                _ => KINDS[self.kind].1.iter().map(|(name, ..)| *name).collect(),
             };
+            let (columns, width) = if names.len() > 12 { (5, 78.0) } else { (4, 97.0) };
             let grid = names.iter().enumerate().map(|(index, name)| {
-                let (left, top) = (16.0 + (index % 4) as f32 * 103.0, 48.0 + (index / 4) as f32 * 40.0);
-                button((left, top, left + 97.0, top + 34.0), Look::Button, name, Action::Unit(Act::Choose(index)))
+                let (left, top) = (16.0 + (index % columns) as f32 * (width + 5.0), 48.0 + (index / columns) as f32 * 40.0);
+                button((left, top, left + width, top + 34.0), Look::Button, name, Action::Unit(Act::Choose(index)))
             });
             return grid.collect();
         }
         let mut field = panel::field(92.0, 124.0, &self.editor, typing, "Number");
         field.area.2 = 164.0;
-        let result = number(self.editor.text()).map(|value| show(convert(value, units[self.from], units[self.to])));
-        vec![
+        let result = number(self.editor.text()).zip(self.unit(self.from)).zip(self.unit(self.to));
+        let result = result.map(|((value, from), to)| {
+            let result = convert(value, from, to);
+            if currency && result.abs() >= 0.1 {
+                format!("{result:.2}")
+            } else {
+                show(result)
+            }
+        });
+        let mut items = vec![
             button((16.0, 48.0, WIDTH - 16.0, 80.0), Look::Button, kind, Action::Unit(Act::PickKind)),
             field,
-            button((170.0, 92.0, 258.0, 124.0), Look::Button, units[self.from].0, Action::Unit(Act::PickFrom)),
+            button((170.0, 92.0, 258.0, 124.0), Look::Button, self.name(self.from), Action::Unit(Act::PickFrom)),
             button((264.0, 92.0, 330.0, 124.0), Look::Button, "to", Action::Unit(Act::Swap)),
-            button((336.0, 92.0, WIDTH - 16.0, 124.0), Look::Button, units[self.to].0, Action::Unit(Act::PickTo)),
+            button((336.0, 92.0, WIDTH - 16.0, 124.0), Look::Button, self.name(self.to), Action::Unit(Act::PickTo)),
             label(148.0, 56.0, Look::Heading, &result.unwrap_or_else(|| "-".into())),
-        ]
+        ];
+        if currency {
+            let source = if self.failed { "Could not get the rates" } else { "Daily rates by exchangerate-api.com" };
+            items.push(label(204.0, 24.0, Look::Small, source));
+        }
+        items
     }
 }
 
@@ -197,6 +269,17 @@ mod tests {
         assert_eq!(ask("Weight", 10.0, "kg", "lb"), "22.04623");
         assert_eq!(ask("Data", 1.0, "TB", "B"), "1.0995e12");
         assert_eq!(ask("Speed", 1000.0, "km/h", "km/h"), "1000");
+    }
+
+    #[test]
+    fn currencies_convert_once_rates_arrive() {
+        let mut units = Units { kind: KINDS.len(), ..Units::default() };
+        assert!(units.refresh(5).is_some() && units.refresh(6).is_none() && units.unit(0).is_none());
+        units.received(Some(r#"{"rates":{"USD":1,"EUR":0.5}}"#));
+        assert_eq!(convert(3.0, units.unit(1).unwrap(), units.unit(0).unwrap()), 6.0);
+        // Old rates are better than none.
+        units.received(None);
+        assert!(units.failed && units.unit(1).is_some() && units.refresh(7).is_some());
     }
 
     #[test]
