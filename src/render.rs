@@ -2,6 +2,8 @@
 //!
 //! Software Direct2D keeps memory low: a GPU device costs far more than these few pixels need.
 
+use std::cell::Cell;
+
 use windows::{
     core::{w, Result, PCWSTR},
     Win32::{
@@ -20,6 +22,7 @@ use crate::{
     eyes::Pose,
     led,
     panel::{Area, Item, Look, HEIGHT, WIDTH},
+    settings::{Shape, Theme},
 };
 
 pub const RESTING: (f32, f32) = (200.0, 32.0);
@@ -31,10 +34,60 @@ const RESTING_EYES: (f32, f32) = (46.0, 16.0);
 const CORNER: f32 = 16.0;
 
 const BLACK: D2D1_COLOR_F = rgb(0, 0, 0);
+/// Space above a floating notch.
+pub const FLOAT: f32 = 8.0;
 const WHITE: D2D1_COLOR_F = rgb(255, 255, 255);
-const GREY: D2D1_COLOR_F = rgb(170, 175, 185);
-const BUTTON: D2D1_COLOR_F = rgb(38, 38, 42);
-const HOVER: D2D1_COLOR_F = rgb(68, 68, 76);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Palette {
+    back: D2D1_COLOR_F,
+    ink: D2D1_COLOR_F,
+    muted: D2D1_COLOR_F,
+    button: D2D1_COLOR_F,
+    hover: D2D1_COLOR_F,
+    /// Makes the user's colour readable on light backgrounds.
+    accent: f32,
+}
+
+const fn palette(theme: Theme) -> Palette {
+    let dark = Palette {
+        back: BLACK,
+        ink: WHITE,
+        muted: rgb(170, 175, 185),
+        button: rgb(38, 38, 42),
+        hover: rgb(68, 68, 76),
+        accent: 1.0,
+    };
+    let light = Palette {
+        back: rgb(246, 247, 250),
+        ink: rgb(24, 26, 32),
+        muted: rgb(92, 97, 108),
+        button: rgb(226, 229, 235),
+        hover: rgb(203, 208, 217),
+        accent: 0.5,
+    };
+    match theme {
+        Theme::Black => dark,
+        Theme::Midnight => Palette { back: rgb(10, 18, 40), button: rgb(28, 40, 72), hover: rgb(48, 64, 106), ..dark },
+        Theme::Ember => Palette { back: rgb(38, 16, 6), button: rgb(70, 36, 20), hover: rgb(104, 58, 34), ..dark },
+        Theme::Light => light,
+        Theme::Ivory => Palette {
+            back: rgb(250, 244, 230),
+            button: rgb(235, 226, 206),
+            hover: rgb(217, 205, 180),
+            muted: rgb(108, 98, 80),
+            ..light
+        },
+        // Dark enough that white text can be read over a white window.
+        Theme::Glass => Palette {
+            back: D2D1_COLOR_F { a: 0.66, ..rgb(14, 16, 22) },
+            button: D2D1_COLOR_F { a: 0.16, ..WHITE },
+            hover: D2D1_COLOR_F { a: 0.3, ..WHITE },
+            muted: rgb(205, 210, 220),
+            ..dark
+        },
+    }
+}
 
 /// Everything on screen. Equal frames look the same, so the second is not drawn.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +95,10 @@ pub struct Frame {
     /// Size while resting.
     pub rest: (f32, f32),
     pub accent: led::Color,
+    pub theme: Theme,
+    pub shape: Shape,
+    /// A lit edge: all of it, or around a place from 0 (left) to 1 (right).
+    pub edge: Option<Option<f32>>,
     pub openness: f32,
     pub eyes: Option<Pose>,
     /// The home tab shows the eyes large; other tabs keep them small in the corner.
@@ -71,6 +128,7 @@ pub struct Renderer {
     write: IDWriteFactory,
     surface: Surface,
     scale: f32,
+    palette: Cell<Palette>,
 }
 
 impl Renderer {
@@ -115,6 +173,7 @@ impl Renderer {
                 write,
                 surface,
                 scale,
+                palette: Cell::new(palette(Theme::Black)),
             })
         }
     }
@@ -132,6 +191,7 @@ impl Renderer {
         if let (Some(pose), true) = (frame.eyes, shown.is_some_and(|shown| only_resting_eyes_moved(shown, frame))) {
             return self.draw_resting_eyes(window, pose, frame);
         }
+        self.palette.set(palette(frame.theme));
         let size = self.size(frame.openness, frame.rest);
         let (width, height) = (size.cx as f32 / self.scale, size.cy as f32 / self.scale);
         let all = RECT { left: 0, top: 0, right: size.cx, bottom: size.cy };
@@ -140,8 +200,13 @@ impl Renderer {
             self.target.BeginDraw();
             self.target.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
             // Starts above the top edge, so only the bottom corners show as round.
-            self.fill((0.0, -CORNER, width, height), CORNER, BLACK, 1.0);
+            let above = if frame.shape == Shape::Bar { CORNER } else { 0.0 };
+            let radius = CORNER.min((height + above) / 2.0);
+            self.fill((0.0, -above, width, height), radius, self.palette.get().back, 1.0);
             self.contents(width, height, frame);
+            if let Some(place) = frame.edge {
+                self.edge((0.0, -above, width, height), radius, place, frame.accent)?;
+            }
             self.target.EndDraw(None, None)?;
         }
         if let Some(pose) = frame.eyes {
@@ -168,7 +233,46 @@ impl Renderer {
 
     fn paint_eyes(&self, (x, y): (f32, f32), size: f32, pose: Pose, happy: f32, accent: led::Color) {
         let mut canvas = self.surface.canvas();
+        let D2D1_COLOR_F { r, g, b, a } = self.palette.get().back;
+        canvas.back = [a, r * a, g * a, b * a].map(|part| part * 255.0);
         led::paint(&mut canvas, (x * self.scale, y * self.scale), size * self.scale, pose, happy, accent);
+    }
+
+    fn edge(
+        &self,
+        (left, top, right, bottom): Area,
+        radius: f32,
+        place: Option<f32>,
+        accent: led::Color,
+    ) -> Result<()> {
+        const REACH: f32 = 90.0;
+        let rect = D2D_RECT_F { left: left + 0.75, top: top + 0.75, right: right - 0.75, bottom: bottom - 0.75 };
+        let shape = D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius };
+        let color = self.tint(accent);
+        unsafe {
+            let Some(place) = place else {
+                self.brush.SetColor(&color);
+                self.target.DrawRoundedRectangle(&shape, &self.brush, 1.5, None);
+                return Ok(());
+            };
+            let clear = D2D1_COLOR_F { a: 0.0, ..color };
+            let stops = [(0.0, clear), (0.5, color), (1.0, clear)]
+                .map(|(position, color)| D2D1_GRADIENT_STOP { position, color });
+            let stops = self.target.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+            let middle = -REACH + (right + 2.0 * REACH) * place;
+            let ends = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: point(middle - REACH, 0.0),
+                endPoint: point(middle + REACH, 0.0),
+            };
+            let brush = self.target.CreateLinearGradientBrush(&ends, None, &stops)?;
+            self.target.DrawRoundedRectangle(&shape, &brush, 2.0, None);
+        }
+        Ok(())
+    }
+
+    /// The user's colour, as seen on this theme.
+    fn tint(&self, accent: led::Color) -> D2D1_COLOR_F {
+        tint(accent.map(|part| part * self.palette.get().accent))
     }
 
     fn present(&self, window: HWND, position: Option<POINT>, size: SIZE, changed: RECT) -> Result<()> {
@@ -193,6 +297,7 @@ impl Renderer {
     }
 
     fn contents(&self, width: f32, height: f32, frame: &Frame) {
+        let p = self.palette.get();
         let open = frame.openness;
         // The resting text fades out in the first half of opening, the panel fades in after it.
         let (resting, panel) =
@@ -202,17 +307,17 @@ impl Renderer {
             left = 78.0;
         }
         if !frame.icon.is_empty() {
-            self.text(frame.icon, &self.icon, (left, 0.0, left + 20.0, height), WHITE, resting);
+            self.text(frame.icon, &self.icon, (left, 0.0, left + 20.0, height), p.ink, resting);
             left += 22.0;
         }
         if let Some(level) = frame.level {
             let (start, end, middle) = (left + 4.0, width - 56.0, height / 2.0);
             let bar = |end, color| self.fill((start, middle - 2.0, end, middle + 2.0), 2.0, color, resting);
-            bar(end, HOVER);
-            bar(start + (end - start) * level.clamp(0.0, 1.0), tint(frame.accent));
+            bar(end, p.hover);
+            bar(start + (end - start) * level.clamp(0.0, 1.0), self.tint(frame.accent));
             left = end;
         }
-        self.text(&frame.text, &self.small, (left, 0.0, width - 12.0, height), WHITE, resting);
+        self.text(&frame.text, &self.small, (left, 0.0, width - 12.0, height), p.ink, resting);
         if panel > 0.0 {
             // Laid out for the full size, and kept centred while the notch grows into it.
             let shift = (width - WIDTH) / 2.0;
@@ -223,36 +328,37 @@ impl Renderer {
     }
 
     fn item(&self, item: &Item, shift: f32, hover: bool, alpha: f32, accent: led::Color) {
+        let p = self.palette.get();
         let (left, top, right, bottom) = item.area;
         let area = (left + shift, top, right + shift, bottom);
         let (format, color, back) = match item.look {
-            Look::Heading => (&self.large, WHITE, None),
-            Look::Body => (&self.small, WHITE, None),
-            Look::Muted => (&self.small, GREY, None),
-            Look::Button => (&self.small, WHITE, Some(BUTTON)),
-            Look::Icon => (&self.icon, WHITE, Some(BUTTON)),
-            Look::IconOn => (&self.icon, tint(accent), Some(BUTTON)),
-            Look::Row => (&self.row, WHITE, Some(BUTTON)),
-            Look::Value => (&self.value, GREY, None),
+            Look::Heading => (&self.large, p.ink, None),
+            Look::Body => (&self.small, p.ink, None),
+            Look::Muted => (&self.small, p.muted, None),
+            Look::Button => (&self.small, p.ink, Some(p.button)),
+            Look::Icon => (&self.icon, p.ink, Some(p.button)),
+            Look::IconOn => (&self.icon, self.tint(accent), Some(p.button)),
+            Look::Row => (&self.row, p.ink, Some(p.button)),
+            Look::Value => (&self.value, p.muted, None),
             Look::RowIcon => {
-                return self.text(&item.text, &self.icon, (area.2 - 32.0, top, area.2, bottom), GREY, alpha)
+                return self.text(&item.text, &self.icon, (area.2 - 32.0, top, area.2, bottom), p.muted, alpha)
             }
             Look::Line => {
-                self.fill(area, 8.0, BUTTON, alpha);
-                (&self.row, WHITE, None)
+                self.fill(area, 8.0, p.button, alpha);
+                (&self.row, p.ink, None)
             }
-            Look::Name => (&self.row, WHITE, None),
-            Look::Small => return self.text(&item.text, &self.value_center, area, GREY, alpha),
+            Look::Name => (&self.row, p.ink, None),
+            Look::Small => return self.text(&item.text, &self.value_center, area, p.muted, alpha),
             Look::Day { selected, today, marked } => {
                 let color = if selected {
-                    BLACK
+                    p.back
                 } else if today {
-                    tint(accent)
+                    self.tint(accent)
                 } else {
-                    WHITE
+                    p.ink
                 };
                 if selected || hover {
-                    self.fill(area, 6.0, if selected { tint(accent) } else { HOVER }, alpha);
+                    self.fill(area, 6.0, if selected { self.tint(accent) } else { p.hover }, alpha);
                 }
                 if marked {
                     let middle = (area.0 + area.2) / 2.0;
@@ -267,45 +373,45 @@ impl Renderer {
                 );
             }
             Look::Tile => {
-                self.fill(area, 10.0, if hover { HOVER } else { BUTTON }, alpha);
+                self.fill(area, 10.0, if hover { p.hover } else { p.button }, alpha);
                 return self.text(
                     &item.text,
                     &self.value_center,
                     (area.0, bottom - 21.0, area.2, bottom - 2.0),
-                    WHITE,
+                    p.ink,
                     alpha,
                 );
             }
             Look::Meter(level) => {
-                self.fill(area, 8.0, BUTTON, alpha);
+                self.fill(area, 8.0, p.button, alpha);
                 let end = area.0 + (area.2 - area.0) * level.clamp(0.0, 1.0);
                 // Narrower than its corners it would bulge out.
                 if end - area.0 >= 16.0 {
-                    self.fill((area.0, top, end, bottom), 8.0, tint(accent), alpha * 0.25);
+                    self.fill((area.0, top, end, bottom), 8.0, self.tint(accent), alpha * 0.25);
                 }
                 return;
             }
             Look::Column(level) => {
-                self.fill(area, 4.0, BUTTON, alpha);
+                self.fill(area, 4.0, p.button, alpha);
                 let filled = (bottom - top) * level.clamp(0.0, 1.0);
                 if filled >= 8.0 {
-                    self.fill((area.0, bottom - filled, area.2, bottom), 4.0, tint(accent), alpha);
+                    self.fill((area.0, bottom - filled, area.2, bottom), 4.0, self.tint(accent), alpha);
                 }
                 return;
             }
             Look::Code => return self.code(&item.text, area, alpha),
-            Look::Card => return self.fill(area, 8.0, BUTTON, alpha),
-            Look::Emoji => return self.text(&item.text, &self.emoji, area, tint(accent), alpha),
-            Look::EmojiSmall => return self.text(&item.text, &self.emoji_small, area, tint(accent), alpha),
-            Look::GlyphOff => (&self.large_icon, GREY, None),
-            Look::Glyph => (&self.large_icon, tint(accent), None),
-            Look::Field { lines, caret } => return self.field(&item.text, area, lines, caret, WHITE, hover, alpha),
+            Look::Card => return self.fill(area, 8.0, p.button, alpha),
+            Look::Emoji => return self.text(&item.text, &self.emoji, area, self.tint(accent), alpha),
+            Look::EmojiSmall => return self.text(&item.text, &self.emoji_small, area, self.tint(accent), alpha),
+            Look::GlyphOff => (&self.large_icon, p.muted, None),
+            Look::Glyph => (&self.large_icon, self.tint(accent), None),
+            Look::Field { lines, caret } => return self.field(&item.text, area, lines, caret, p.ink, hover, alpha),
             Look::Hint { lines, caret } => {
-                return self.field(&item.text, area, lines, caret.then_some(0), GREY, hover, alpha)
+                return self.field(&item.text, area, lines, caret.then_some(0), p.muted, hover, alpha)
             }
         };
         if let Some(back) = back {
-            self.fill(area, 8.0, if hover { HOVER } else { back }, alpha);
+            self.fill(area, 8.0, if hover { p.hover } else { back }, alpha);
         }
         self.text(&item.text, format, (area.0 + 8.0, top, area.2 - 8.0, bottom), color, alpha);
     }
@@ -334,16 +440,17 @@ impl Renderer {
         hover: bool,
         alpha: f32,
     ) {
-        self.fill(area, 8.0, if hover && caret.is_none() { HOVER } else { BUTTON }, alpha);
+        let p = self.palette.get();
+        self.fill(area, 8.0, if hover && caret.is_none() { p.hover } else { p.button }, alpha);
         let Ok((layout, x, y)) = self.field_layout(text, area, lines, caret.unwrap_or(0)) else { return };
         let (left, top, right, bottom) = field_inside(area);
         unsafe {
             self.target
                 .PushAxisAlignedClip(&D2D_RECT_F { left, top, right, bottom }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            self.brush.SetColor(&D2D1_COLOR_F { a: alpha, ..color });
+            self.brush.SetColor(&D2D1_COLOR_F { a: alpha * color.a, ..color });
             self.target.DrawTextLayout(point(x, y), &layout, &self.brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
             if let Some((at_x, at_y, height)) = caret.and_then(|caret| caret_place(&layout, caret)) {
-                self.fill((x + at_x, y + at_y, x + at_x + 1.5, y + at_y + height), 0.0, WHITE, alpha);
+                self.fill((x + at_x, y + at_y, x + at_x + 1.5, y + at_y + height), 0.0, p.ink, alpha);
             }
             self.target.PopAxisAlignedClip();
         }
@@ -375,7 +482,7 @@ impl Renderer {
         let shape =
             D2D1_ROUNDED_RECT { rect: D2D_RECT_F { left, top, right, bottom }, radiusX: radius, radiusY: radius };
         unsafe {
-            self.brush.SetColor(&D2D1_COLOR_F { a: alpha, ..color });
+            self.brush.SetColor(&D2D1_COLOR_F { a: alpha * color.a, ..color });
             self.target.FillRoundedRectangle(&shape, &self.brush);
         }
     }
@@ -387,7 +494,7 @@ impl Renderer {
         let (left, top, right, bottom) = area;
         let text: Vec<u16> = text.encode_utf16().collect();
         unsafe {
-            self.brush.SetColor(&D2D1_COLOR_F { a: alpha, ..color });
+            self.brush.SetColor(&D2D1_COLOR_F { a: alpha * color.a, ..color });
             self.target.DrawText(
                 &text,
                 format,
@@ -439,7 +546,7 @@ impl Surface {
             let _ = GdiFlush();
             std::slice::from_raw_parts_mut(self.pixels, self.width * self.height)
         };
-        led::Canvas { pixels, width: self.width }
+        led::Canvas { pixels, width: self.width, back: led::BLACK }
     }
 }
 

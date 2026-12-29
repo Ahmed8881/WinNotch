@@ -49,7 +49,10 @@ use windows::{
     core::{w, Result},
     Win32::{
         Foundation::*,
-        Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY},
+        Graphics::Gdi::{
+            EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, HDC, HMONITOR, MONITORINFO,
+            MONITOR_DEFAULTTOPRIMARY,
+        },
         System::{
             DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener},
             Diagnostics::Debug::MessageBeep,
@@ -92,7 +95,7 @@ use notes::Notes;
 use panel::{icon, Action, Setting, Tab, View};
 use render::{Frame, Renderer};
 use screentime::ScreenTime;
-use settings::{Alert, Choice, Settings};
+use settings::{Alert, Choice, Display, Edge, Settings, Shape};
 use shelf::Shelf;
 use signals::Signal;
 use sounds::Sounds;
@@ -207,7 +210,8 @@ fn with_app(action: impl FnOnce(&mut App)) {
 impl App {
     fn new(window: HWND) -> Result<Self> {
         let now = system::now();
-        let (scale, center_x, top) = place();
+        let settings = Settings::load();
+        let (scale, center_x, top) = place(&settings);
         let mut app = Self {
             window,
             renderer: Renderer::new(scale)?,
@@ -216,7 +220,7 @@ impl App {
             top,
             notch: Notch::new(now),
             eyes: Eyes::new(now),
-            settings: Settings::load(),
+            settings,
             activities: Activities::default(),
             countdown: Countdown::default(),
             media: Media::start(notifier(window, WM_MEDIA_CHANGED)),
@@ -438,9 +442,32 @@ impl App {
         };
         let hover = if self.inside { panel::hit(&items, self.pointer) } else { None };
 
-        let accent = self.settings.accent.rgb();
-        let frame =
-            Frame { rest, accent, openness, eyes, big_eyes: self.tab == Tab::Home, icon, text, level, items, hover };
+        const LAP: u64 = 4000;
+        let charging = self.battery.is_some_and(|battery| battery.plugged_in);
+        let edge = match self.settings.edge {
+            Edge::Moving => {
+                wakes.push(Some(now + 50));
+                Some(Some((now % LAP) as f32 / LAP as f32))
+            }
+            Edge::On => Some(None),
+            Edge::Charging if charging => Some(None),
+            Edge::Off | Edge::Charging => None,
+        };
+        let frame = Frame {
+            rest,
+            accent: self.settings.accent.rgb(),
+            theme: self.settings.theme,
+            shape: self.settings.shape,
+            edge,
+            openness,
+            eyes,
+            big_eyes: self.tab == Tab::Home,
+            icon,
+            text,
+            level,
+            items,
+            hover,
+        };
         if self.shown.as_ref() != Some(&frame) {
             // A failed draw is tried again on the next wake.
             let drawn = self.renderer.draw(self.window, self.center_x, self.top, &frame, self.shown.as_ref()).is_ok();
@@ -829,7 +856,7 @@ impl App {
     }
 
     fn display_changed(&mut self) {
-        let (scale, center_x, top) = place();
+        let (scale, center_x, top) = place(&self.settings);
         if scale != self.scale {
             if let Ok(renderer) = Renderer::new(scale) {
                 self.renderer = renderer;
@@ -1094,6 +1121,11 @@ impl App {
             (Setting::Visibility, "Show the notch".into(), settings.visibility.label()),
             (Setting::Eyes, "Robotic eyes".into(), settings.eyes.label()),
             (Setting::Accent, "Colour".into(), settings.accent.label()),
+            (Setting::Theme, "Theme".into(), settings.theme.label()),
+            (Setting::Shape, "Position".into(), settings.shape.label()),
+            (Setting::Edge, "Edge light".into(), settings.edge.label()),
+            (Setting::Size, "Size".into(), settings.size.label()),
+            (Setting::Display, "Display".into(), settings.display.label()),
             (Setting::Hover, "Open with".into(), settings.hover.label()),
             (Setting::Fullscreen, "Hide in fullscreen".into(), settings.hide_in_fullscreen.label()),
             (Setting::GameStats, "Stats over fullscreen apps".into(), settings.game_stats.label()),
@@ -1118,6 +1150,16 @@ impl App {
                 self.eyes = Eyes::new(system::now());
             }
             Setting::Accent => settings.accent = settings.accent.next(),
+            Setting::Theme => settings.theme = settings.theme.next(),
+            Setting::Edge => settings.edge = settings.edge.next(),
+            Setting::Shape | Setting::Size | Setting::Display => {
+                match setting {
+                    Setting::Shape => settings.shape = settings.shape.next(),
+                    Setting::Size => settings.size = settings.size.next(),
+                    _ => settings.display = settings.display.next(),
+                }
+                self.display_changed();
+            }
             Setting::Hover => settings.hover = settings.hover.next(),
             Setting::Fullscreen => settings.hide_in_fullscreen = !settings.hide_in_fullscreen,
             Setting::GameStats => settings.game_stats = !settings.game_stats,
@@ -1145,15 +1187,33 @@ impl App {
     }
 }
 
-/// Scale, middle and top edge of the main display.
-fn place() -> (f32, i32, i32) {
+extern "system" fn on_monitor(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> windows::core::BOOL {
+    // SAFETY: `place` passes its own list, which outlives the call.
+    unsafe { (*(list.0 as *mut Vec<HMONITOR>)).push(monitor) };
+    TRUE
+}
+
+/// Scale, middle and top edge of the notch on the display it belongs on.
+fn place(settings: &Settings) -> (f32, i32, i32) {
     unsafe {
-        let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let main = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let mut others = Vec::<HMONITOR>::new();
+        let _ = EnumDisplayMonitors(None, None, Some(on_monitor), LPARAM(&raw mut others as isize));
+        others.retain(|monitor| *monitor != main);
+        // A display that is not there now leaves the notch on the main one.
+        let monitor = match settings.display {
+            Display::Main => None,
+            Display::Second => others.first(),
+            Display::Third => others.get(1),
+        };
+        let monitor = *monitor.unwrap_or(&main);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(monitor, &mut info);
         let (mut dpi, mut dpi_y) = (96, 96);
         let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
-        (dpi as f32 / 96.0, (info.rcMonitor.left + info.rcMonitor.right) / 2, info.rcMonitor.top)
+        let scale = dpi as f32 / 96.0 * settings.size.factor();
+        let gap = if settings.shape == Shape::Pill { render::FLOAT * scale } else { 0.0 };
+        (scale, (info.rcMonitor.left + info.rcMonitor.right) / 2, info.rcMonitor.top + gap as i32)
     }
 }
 

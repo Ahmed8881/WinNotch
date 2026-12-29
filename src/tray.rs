@@ -45,7 +45,7 @@ fn data(window: HWND) -> NOTIFYICONDATAW {
 fn icon() -> Result<HICON> {
     let mut pixels = [0xFF00_0000u32; SIZE * SIZE];
     let middle = SIZE as f32 / 2.0;
-    let mut canvas = Canvas { pixels: &mut pixels, width: SIZE };
+    let mut canvas = Canvas { pixels: &mut pixels, width: SIZE, back: led::BLACK };
     led::paint(&mut canvas, (middle, middle), 1.0, Pose::default(), 0.0, Accent::Cyan.rgb());
     let mask = [0u8; SIZE * SIZE / 8];
     unsafe { CreateIcon(None, SIZE as i32, SIZE as i32, 1, 32, mask.as_ptr(), pixels.as_ptr().cast()) }

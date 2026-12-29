@@ -133,6 +133,89 @@ impl Accent {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Theme {
+    Black,
+    Midnight,
+    Ember,
+    Light,
+    Ivory,
+    Glass,
+}
+
+impl Choice for Theme {
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Black, "black", "Black"),
+        (Self::Midnight, "midnight", "Midnight blue"),
+        (Self::Ember, "ember", "Ember"),
+        (Self::Light, "light", "Light"),
+        (Self::Ivory, "ivory", "Ivory"),
+        (Self::Glass, "glass", "Clear glass"),
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    Bar,
+    Pill,
+}
+
+impl Choice for Shape {
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Bar, "bar", "At the edge"), (Self::Pill, "pill", "Floating")];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Edge {
+    Off,
+    On,
+    Moving,
+    Charging,
+}
+
+impl Choice for Edge {
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Off, "off", "Off"),
+        (Self::On, "on", "On"),
+        (Self::Moving, "moving", "Moving"),
+        (Self::Charging, "charging", "While charging"),
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Size {
+    Small,
+    Normal,
+    Large,
+}
+
+impl Choice for Size {
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Small, "small", "Small"), (Self::Normal, "normal", "Normal"), (Self::Large, "large", "Large")];
+}
+
+impl Size {
+    pub fn factor(self) -> f32 {
+        match self {
+            Self::Small => 0.85,
+            Self::Normal => 1.0,
+            Self::Large => 1.2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Display {
+    Main,
+    Second,
+    Third,
+}
+
+impl Choice for Display {
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Main, "main", "Main"), (Self::Second, "second", "Second"), (Self::Third, "third", "Third")];
+}
+
 /// Things that may take over the notch for a moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Alert {
@@ -164,6 +247,11 @@ pub struct Settings {
     pub lyrics: bool,
     pub hover: Hover,
     pub accent: Accent,
+    pub theme: Theme,
+    pub shape: Shape,
+    pub edge: Edge,
+    pub size: Size,
+    pub display: Display,
     /// By program file name, in lower case.
     pub apps: BTreeMap<String, AppRule>,
     /// Alerts the user turned off.
@@ -181,6 +269,11 @@ impl Default for Settings {
             lyrics: false,
             hover: Hover::Normal,
             accent: Accent::Cyan,
+            theme: Theme::Black,
+            shape: Shape::Bar,
+            edge: Edge::Off,
+            size: Size::Normal,
+            display: Display::Main,
             apps: BTreeMap::new(),
             muted: BTreeSet::new(),
         }
@@ -230,6 +323,11 @@ impl Settings {
                 "lyrics" => set(&mut settings.lyrics, value),
                 "hover" => set(&mut settings.hover, value),
                 "accent" => set(&mut settings.accent, value),
+                "theme" => set(&mut settings.theme, value),
+                "shape" => set(&mut settings.shape, value),
+                "edge" => set(&mut settings.edge, value),
+                "size" => set(&mut settings.size, value),
+                "display" => set(&mut settings.display, value),
                 name => {
                     if let (Some(alert), "false") = (name.strip_prefix("alert:").and_then(Alert::parse), value) {
                         settings.muted.insert(alert);
@@ -244,17 +342,22 @@ impl Settings {
     }
 
     fn format(&self) -> String {
-        let mut text = format!(
-            "eyes={}\nvisibility={}\nhide_in_fullscreen={}\ngame_stats={}\nscreen_time={}\nlyrics={}\nhover={}\naccent={}\n",
-            self.eyes.saved(),
-            self.visibility.saved(),
-            self.hide_in_fullscreen.saved(),
-            self.game_stats.saved(),
-            self.screen_time.saved(),
-            self.lyrics.saved(),
-            self.hover.saved(),
-            self.accent.saved()
-        );
+        let saved = [
+            ("eyes", self.eyes.saved()),
+            ("visibility", self.visibility.saved()),
+            ("hide_in_fullscreen", self.hide_in_fullscreen.saved()),
+            ("game_stats", self.game_stats.saved()),
+            ("screen_time", self.screen_time.saved()),
+            ("lyrics", self.lyrics.saved()),
+            ("hover", self.hover.saved()),
+            ("accent", self.accent.saved()),
+            ("theme", self.theme.saved()),
+            ("shape", self.shape.saved()),
+            ("edge", self.edge.saved()),
+            ("size", self.size.saved()),
+            ("display", self.display.saved()),
+        ];
+        let mut text: String = saved.iter().map(|(name, value)| format!("{name}={value}\n")).collect();
         for alert in &self.muted {
             text += &format!("alert:{}=false\n", alert.saved());
         }
@@ -280,6 +383,11 @@ mod tests {
             lyrics: true,
             hover: Hover::Click,
             accent: Accent::Violet,
+            theme: Theme::Ivory,
+            shape: Shape::Pill,
+            edge: Edge::Moving,
+            size: Size::Large,
+            display: Display::Second,
             ..Settings::default()
         };
         settings.set_rule("game.exe", AppRule::Hide);
