@@ -400,7 +400,8 @@ impl App {
             Forget::Soon => Some(600_000),
             Forget::Never | Forget::Off => None,
         };
-        let forget_at = keep.filter(|_| !self.clips.items().is_empty()).map(|keep| self.copied_at + keep);
+        let forget_at =
+            keep.filter(|_| self.clips.items().len() > self.clips.pinned()).map(|keep| self.copied_at + keep);
         if forget_at.is_some_and(|at| at <= now) {
             self.clips.clear();
             self.scroll = 0;
@@ -491,10 +492,11 @@ impl App {
             render::EYES_ONLY
         } else {
             // Room for longer texts, up to a point.
-            let long = text.chars().count() as f32;
+            // Chinese, Japanese and Korean characters take about two places.
+            let long = text.chars().map(|c| if c >= '\u{2E80}' { 2.0 } else { 1.0 }).sum::<f32>();
             let extra = (long - 11.0).max(0.0) * 8.0;
             let width = match self.settings.width {
-                _ if !facts => render::RESTING.0 + extra,
+                _ if !facts => render::RESTING.0.max(62.0 + long * 7.4),
                 settings::Width::Compact => render::RESTING.0 + extra,
                 settings::Width::Wide => 260.0 + extra,
                 settings::Width::Narrow => 148.0 + (long - 8.0).max(0.0) * 7.5,
@@ -570,6 +572,8 @@ impl App {
                 stopwatch_runs: self.stopwatch.running(),
                 water: &format!("+1 water ({})", self.glasses.today(minute.div_euclid(24 * 60))),
                 clips: self.clips.items(),
+                pinned: self.clips.pinned(),
+                hidden: &self.settings.hidden,
                 settings: &settings,
                 scroll: self.scroll,
             });
@@ -648,6 +652,7 @@ impl App {
             eyes,
             big_eyes: if self.tab == Tab::Home { 1.0 } else { 0.0 },
             battery,
+            cover: self.track.as_ref().filter(|_| self.tab == Tab::Media).and_then(|track| track.cover.clone()),
             fact: facts,
             glass: self.glass.is_some(),
             layout: self.settings.rest,
@@ -974,6 +979,7 @@ impl App {
             | Action::Minimize
             | Action::Close
             | Action::Visit(_) => {}
+            Action::PinCopy(index) => self.clips.pin(index),
             Action::Copy(index) => {
                 let copied =
                     self.clips.items().get(index).is_some_and(|text| clipboard::write(self.window, text).is_ok());
@@ -1499,6 +1505,7 @@ impl App {
                     settings.push(Setting::App);
                 }
             }
+            Page::Tools => settings = (0..panel::TOOLS.len()).map(Setting::Tool).collect(),
             Page::Companion => {
                 settings.retain(|setting| match setting {
                     Setting::Eyes | Setting::Pet => false,
@@ -1538,6 +1545,11 @@ impl App {
             Setting::Degrees => row("Weather units", vec!["°C, km/h", "°F, mph"], usize::from(self.weather.fahrenheit)),
             Setting::Name => Row { text: Some(self.settings.name.clone()), ..row("Your name", Vec::new(), 0) },
             Setting::Hello => Row { text: Some(lang::tr("Preview").into()), ..row("Preview greeting", Vec::new(), 0) },
+            Setting::Tool(index) => {
+                let (_, _, name, _) = panel::TOOLS.get(index)?;
+                let on = !self.settings.hidden.iter().any(|hidden| hidden == name);
+                row(name, vec!["Off", "On"], usize::from(on))
+            }
             Setting::App => {
                 let program = self.front_program.as_ref()?;
                 let rule = self.settings.rule(program);
@@ -1598,13 +1610,21 @@ impl App {
                 self.follow_lyrics();
             }
             Setting::Music if !self.settings.music => self.activities.clear("media"),
-            Setting::Forget if self.settings.forget == Forget::Off => self.clips.clear(),
+            Setting::Forget if self.settings.forget == Forget::Off => self.clips.clear_all(),
             Setting::Autostart => {
                 if autostart::set(index == 1).is_err() {
                     self.show("settings", icon::ALERT, "Windows refused", Priority::Notice, Some(NOTICE));
                 }
                 self.autostart = autostart::is_on();
                 return;
+            }
+            Setting::Tool(tool) => {
+                if let Some((_, _, name, _)) = panel::TOOLS.get(tool) {
+                    self.settings.hidden.retain(|hidden| hidden != name);
+                    if index == 0 {
+                        self.settings.hidden.push((*name).into());
+                    }
+                }
             }
             Setting::App => {
                 if let (Some(program), Some((rule, ..))) = (&self.front_program, AppRule::ALL.get(index)) {

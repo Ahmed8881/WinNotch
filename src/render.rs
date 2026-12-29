@@ -2,7 +2,10 @@
 //!
 //! Software Direct2D keeps memory low: a GPU device costs far more than these few pixels need.
 
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    sync::Arc,
+};
 
 use windows_numerics::{Matrix3x2, Vector2};
 
@@ -24,8 +27,9 @@ use crate::{
     battery::Battery,
     eyes::Pose,
     led,
+    media::COVER_SIZE,
     notch::BOUNCE,
-    panel::{Area, Item, Look, HEADER, HEIGHT, WIDTH},
+    panel::{Area, Item, Look, COVER, HEADER, HEIGHT, WIDTH},
     pet::{Mood, Pet},
     settings::{Edge, EyeStyle, Kind, Rest, Settings, Shape, Theme, Visibility},
 };
@@ -152,6 +156,8 @@ pub struct Frame {
     pub icon: &'static str,
     pub text: String,
     pub level: Option<f32>,
+    /// The cover of the song on the page, `COVER_SIZE` pixels wide and high.
+    pub cover: Option<Arc<[u32]>>,
     /// The text is only the time or date.
     pub fact: bool,
     /// Windows blurs what is behind.
@@ -765,8 +771,32 @@ impl Renderer {
             let inside = |index: Option<usize>| index.and_then(|index| index.checked_sub(header));
             self.items(tabs, shift, panel, frame.hover, frame.focus, frame.accent);
             let (slide, there) = frame.slide;
+            if let Some(cover) = &frame.cover {
+                let _ = self.cover(cover, shift + slide, panel * there);
+            }
             self.items(page, shift + slide, panel * there, inside(frame.hover), inside(frame.focus), frame.accent);
         }
+    }
+
+    fn cover(&self, pixels: &[u32], shift: f32, alpha: f32) -> Result<()> {
+        let (left, top, right, bottom) = COVER;
+        let area = D2D_RECT_F { left: left + shift, top, right: right + shift, bottom };
+        let size = D2D_SIZE_U { width: COVER_SIZE, height: COVER_SIZE };
+        if pixels.len() != (COVER_SIZE * COVER_SIZE) as usize {
+            return Ok(());
+        }
+        let format = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED };
+        let properties = D2D1_BITMAP_PROPERTIES { pixelFormat: format, dpiX: 96.0, dpiY: 96.0 };
+        unsafe {
+            let bitmap = self.target.CreateBitmap(size, Some(pixels.as_ptr().cast()), COVER_SIZE * 4, &properties)?;
+            let brush = self.target.CreateBitmapBrush(&bitmap, None, None)?;
+            let scale = (right - left) / COVER_SIZE as f32;
+            brush.SetTransform(&(Matrix3x2::scale(scale, scale) * Matrix3x2::translation(area.left, top)));
+            brush.SetInterpolationMode(D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            brush.SetOpacity(alpha);
+            self.target.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: area, radiusX: 9.0, radiusY: 9.0 }, &brush);
+        }
+        Ok(())
     }
 
     /// `x` is its left side and `y` its middle.
@@ -820,6 +850,7 @@ impl Renderer {
                 return self.text(&item.text, &self.row, (area.0 + 40.0, top, area.2, bottom), p.ink, alpha);
             }
             Look::Big => return self.text(&item.text, &self.big, area, p.ink, alpha),
+            Look::Under => return self.text(&item.text, &self.line, area, p.muted, alpha),
             Look::Label => return self.text(&item.text, &self.line, area, p.ink, alpha),
             Look::Toggle(on) => {
                 self.fill(area, 12.0, if on { p.ink } else { p.hover }, alpha);
@@ -832,11 +863,12 @@ impl Renderer {
             Look::Caption => return self.text(&item.text, &self.caption, area, p.ink, alpha),
             Look::Divider => return self.fill(area, 0.0, p.button, alpha),
             Look::Badge(index) => {
-                const COLORS: [D2D1_COLOR_F; 8] = [
+                const COLORS: [D2D1_COLOR_F; 9] = [
                     rgb(116, 116, 124),
                     rgb(72, 72, 78),
-                    rgb(98, 92, 232),
+                    rgb(191, 90, 242),
                     rgb(255, 149, 0),
+                    rgb(94, 92, 230),
                     rgb(255, 69, 58),
                     rgb(50, 173, 230),
                     rgb(48, 209, 88),

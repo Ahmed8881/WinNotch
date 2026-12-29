@@ -58,24 +58,24 @@ const TABS: [(Tab, &str); 6] = [
     (Tab::Settings, "\u{E713}"),
 ];
 
-/// Everything reached from the tools page.
-const TOOLS: &[(Tab, &str, &str)] = &[
-    (Tab::Notes, "\u{E70B}", "Notes"),
-    (Tab::Calendar, icon::CALENDAR, "Calendar"),
-    (Tab::Shelf, "\u{E8B7}", "Shelf"),
-    (Tab::Links, "\u{E71B}", "Links"),
-    (Tab::Clocks, "\u{E909}", "Clocks"),
-    (Tab::Units, "\u{E8EF}", "Units"),
-    (Tab::ScreenTime, "\u{E7F4}", "Screen time"),
-    (Tab::Monitor, icon::MONITOR, "System"),
-    (Tab::Sounds, "\u{EC4F}", "Sounds"),
-    (Tab::Message, icon::MESSAGE, "Message"),
-    (Tab::Weather, "\u{E706}", "Weather"),
-    (Tab::Transfer, "\u{E8EA}", "Phone"),
-    (Tab::Convert, "\u{E91B}", "Pictures"),
-    (Tab::Usage, "\u{E943}", "AI usage"),
-    (Tab::Visitors, "\u{E774}", "Visitors"),
-    (Tab::Revenue, "\u{E8C7}", "Sales"),
+/// Everything reached from the tools page, and what it is for.
+pub const TOOLS: &[(Tab, &str, &str, &str)] = &[
+    (Tab::Notes, "\u{E70B}", "Notes", "Short notes, saved on this PC."),
+    (Tab::Calendar, icon::CALENDAR, "Calendar", "Your own events, with reminders."),
+    (Tab::Shelf, "\u{E8B7}", "Shelf", "Files you dropped on the notch."),
+    (Tab::Links, "\u{E71B}", "Links", "Pages you open often."),
+    (Tab::Clocks, "\u{E909}", "Clocks", "The time in other places."),
+    (Tab::Units, "\u{E8EF}", "Units", "Lengths, weights, currencies and more."),
+    (Tab::ScreenTime, "\u{E7F4}", "Screen time", "How long you used each program today."),
+    (Tab::Monitor, icon::MONITOR, "System", "Processor, memory, disk and network."),
+    (Tab::Sounds, "\u{EC4F}", "Sounds", "Rain, waves and noise to work with."),
+    (Tab::Message, icon::MESSAGE, "Message", "A line of your own on the notch."),
+    (Tab::Weather, "\u{E706}", "Weather", "Now and the next days, from open-meteo.com."),
+    (Tab::Transfer, "\u{E8EA}", "Phone", "Send files to and from a phone nearby."),
+    (Tab::Convert, "\u{E91B}", "Pictures", "Change the format or size of pictures."),
+    (Tab::Usage, "\u{E943}", "AI usage", "Tokens used by Claude Code and Codex."),
+    (Tab::Visitors, "\u{E774}", "Visitors", "Numbers from your Plausible account."),
+    (Tab::Revenue, "\u{E8C7}", "Sales", "Numbers from your Stripe account."),
 ];
 
 /// Glyphs in the Segoe MDL2 Assets font.
@@ -129,6 +129,7 @@ pub enum Action {
     Visitors(business::Act),
     Revenue(business::Act),
     Copy(usize),
+    PinCopy(usize),
     ClearClipboard,
     Media(Command),
     Change(Setting),
@@ -166,6 +167,9 @@ pub struct Row {
 pub fn place(tab: Tab) -> usize {
     TABS.iter().position(|(other, _)| *other == tab).unwrap_or(4)
 }
+
+/// Where the cover of a song is.
+pub const COVER: Area = (24.0, 50.0, 80.0, 106.0);
 
 /// Where the tabs end and a page begins.
 pub const HEADER: f32 = 44.0;
@@ -207,8 +211,10 @@ pub enum Look {
     Big,
     /// Smaller text that explains, over several lines.
     Note,
-    /// The name of a setting.
+    /// The name of a setting, or a title next to a picture.
     Label,
+    /// Less important, below a `Label`.
+    Under,
     Toggle(bool),
     /// The name of a group of settings.
     Section,
@@ -302,6 +308,10 @@ pub struct View<'a> {
     pub stopwatch_runs: bool,
     pub water: &'a str,
     pub clips: &'a [String],
+    /// How many of them are pinned; those come first.
+    pub pinned: usize,
+    /// Names of the tools that are not wanted.
+    pub hidden: &'a [String],
     pub settings: &'a [Row],
     /// Index of the first row shown.
     pub scroll: usize,
@@ -329,8 +339,15 @@ pub fn items(view: &View) -> Vec<Item> {
         Tab::Media => match view.track {
             None => list.push(label(110.0, 40.0, Look::Muted, "Nothing playing")),
             Some(track) => {
-                list.push(label(54.0, 28.0, Look::Body, &track.title));
-                list.push(label(80.0, 24.0, Look::Muted, &track.artist));
+                // Next to the cover, when there is one.
+                let left = if track.cover.is_some() { COVER.2 + 12.0 } else { 0.0 };
+                let beside = |top: f32, height: f32, look, text| {
+                    let area = (left, top, WIDTH - left.min(16.0), top + height);
+                    Item { area, look, text, action: None }
+                };
+                let (title, artist) = if left > 0.0 { (Look::Label, Look::Under) } else { (Look::Body, Look::Muted) };
+                list.push(beside(54.0, 28.0, title, track.title.clone()));
+                list.push(beside(80.0, 24.0, artist, track.artist.clone()));
                 let toggle = if track.playing { icon::PAUSE } else { icon::PLAY };
                 let buttons =
                     [(icon::PREVIOUS, Command::Previous), (toggle, Command::PlayPause), (icon::NEXT, Command::Next)];
@@ -369,7 +386,10 @@ pub fn items(view: &View) -> Vec<Item> {
         }
         Tab::Clipboard => {
             for (row, (index, text)) in view.clips.iter().enumerate().skip(view.scroll).take(ROWS).enumerate() {
-                list.push(button(row_area(row), Look::Row, &first_line(text), Action::Copy(index)));
+                let (left, top, right, bottom) = row_area(row);
+                let look = if index < view.pinned { Look::IconOn } else { Look::Icon };
+                list.push(button((left, top, right - 42.0, bottom), Look::Row, &first_line(text), Action::Copy(index)));
+                list.push(button((right - 36.0, top, right, bottom), look, icon::PIN, Action::PinCopy(index)));
             }
             list.push(button(
                 (WIDTH - 86.0, 196.0, WIDTH - 16.0, 226.0),
@@ -406,7 +426,8 @@ pub fn items(view: &View) -> Vec<Item> {
             }
         }
         Tab::Tools => {
-            for (index, (tab, icon, name)) in TOOLS.iter().enumerate() {
+            let shown = TOOLS.iter().filter(|(.., name, _)| !view.hidden.iter().any(|hidden| hidden == name));
+            for (index, (tab, icon, name, _)) in shown.enumerate() {
                 let (left, top) = (16.0 + (index % 5) as f32 * 83.0, 48.0 + (index / 5) as f32 * 47.0);
                 list.push(button((left, top, left + 76.0, top + 43.0), Look::Tile, name, Action::Open(*tab)));
                 let area = (left, top + 3.0, left + 76.0, top + 25.0);
@@ -486,6 +507,7 @@ pub fn spoken(item: &Item) -> &str {
         Some(Action::Open(Tab::Clipboard)) => "Clipboard",
         Some(Action::Open(Tab::Tools)) => "Tools",
         Some(Action::Open(Tab::Settings)) => "Settings",
+        Some(Action::PinCopy(_)) => "Pin",
         Some(Action::Media(Command::Previous)) => "Previous",
         Some(Action::Media(Command::PlayPause)) => "Play or pause",
         Some(Action::Media(Command::Next)) => "Next",
@@ -530,6 +552,8 @@ mod tests {
             stopwatch_runs: false,
             water: "",
             clips,
+            pinned: 1,
+            hidden: &[],
             settings: &[],
             scroll: 0,
         }
@@ -538,7 +562,7 @@ mod tests {
     #[test]
     fn everything_fits_and_no_two_buttons_overlap() {
         let clips: Vec<String> = (0..20).map(|i| format!("clip {i}")).collect();
-        let track = Track { title: "t".into(), artist: "a".into(), playing: true, started: 0 };
+        let track = Track { title: "t".into(), artist: "a".into(), playing: true, started: 0, cover: None };
         for (tab, _) in TABS {
             let items = items(&view(tab, &clips, Some(&track)));
             let buttons: Vec<Area> = items.iter().filter(|i| i.action.is_some()).map(|i| i.area).collect();
