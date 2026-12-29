@@ -585,6 +585,7 @@ pub enum Page {
     Look,
     Companion,
     Notch,
+    Tools,
     Alerts,
     Privacy,
     Backup,
@@ -641,6 +642,8 @@ pub enum Setting {
     Alert(Alert),
     /// Any text, unlike the others.
     Name,
+    /// Whether a tool, by its place in the list, is on the tools page.
+    Tool(usize),
     /// Eyes, a pet or neither.
     Friend,
     /// These are not saved in the settings file.
@@ -717,6 +720,7 @@ pub fn about(setting: Setting) -> &'static str {
         Setting::Clock => "On the notch, on the home page and in the world clocks.",
         Setting::Face => "How the time looks on the home page.",
         Setting::Degrees => "Temperature and wind in the forecast.",
+        Setting::Tool(index) => crate::panel::TOOLS.get(index).map_or("", |(.., about)| about),
         Setting::Name => "Used in greetings, such as when you sign in. It stays on this PC.",
         Setting::Hello => "Shows it on the notch now.",
         Setting::Greetings => "A short hello when you sign in and in each part of the day.",
@@ -849,6 +853,8 @@ pub struct Settings {
     pub alerts: [bool; 6],
     /// By program file name, in lower case.
     pub apps: BTreeMap<String, AppRule>,
+    /// Names of the tools that are not wanted.
+    pub hidden: Vec<String>,
 }
 
 impl Default for Settings {
@@ -902,6 +908,7 @@ impl Default for Settings {
             display: Display::Main,
             alerts: [true; 6],
             apps: BTreeMap::new(),
+            hidden: Vec::new(),
         }
     }
 }
@@ -986,6 +993,7 @@ impl Settings {
             Setting::WeeklyBackup => &mut self.weekly_backup,
             Setting::Alert(alert) => &mut self.alerts[alert as usize],
             Setting::Name
+            | Setting::Tool(_)
             | Setting::Friend
             | Setting::Degrees
             | Setting::Hello
@@ -1010,6 +1018,9 @@ impl Settings {
             if name == "name" {
                 settings.name = value.into();
             }
+            if name == "hidden" {
+                settings.hidden = value.split(',').map(String::from).collect();
+            }
             let known = FIELDS.iter().find(|(_, saved, ..)| *saved == name);
             if let Some(field) = known.and_then(|(setting, ..)| settings.field(*setting)) {
                 field.read(value);
@@ -1026,6 +1037,9 @@ impl Settings {
         let mut text: String = FIELDS.iter().filter_map(line).collect();
         if !self.name.trim().is_empty() {
             text += &format!("name={}\n", self.name.trim());
+        }
+        if !self.hidden.is_empty() {
+            text += &format!("hidden={}\n", self.hidden.join(","));
         }
         for (app, rule) in &self.apps {
             text += &format!("app:{app}={}\n", Choice::saved(*rule));
@@ -1049,8 +1063,9 @@ mod tests {
         }
         settings.set_rule("game.exe", AppRule::Hide);
         settings.name = "Zoë = me".into();
+        settings.hidden = vec!["AI usage".into(), "Sales".into()];
         assert_eq!(Settings::parse(&settings.format()), settings);
-        assert_eq!(settings.format().lines().count(), FIELDS.len() + 2);
+        assert_eq!(settings.format().lines().count(), FIELDS.len() + 3);
     }
 
     #[test]

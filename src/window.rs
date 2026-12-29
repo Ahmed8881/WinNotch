@@ -28,7 +28,7 @@ use crate::{
 
 /// At most. On small screens it is lower.
 const SIZE: (f32, f32) = (950.0, 700.0);
-const LOWEST: f32 = 480.0;
+const LOWEST: f32 = 510.0;
 /// Room above it for the notch.
 const ABOVE: f32 = 44.0;
 const SIDE: f32 = 248.0;
@@ -43,11 +43,12 @@ const SITE: &str = "https://ahmed8881.github.io/WinNotch/";
 const SOURCE: &str = "https://github.com/Ahmed8881/WinNotch";
 const HELP: &str = "https://github.com/Ahmed8881/WinNotch/issues/new/choose";
 /// Page, glyph, name, and what is on it.
-const PAGES: [(Page, &str, &str, &str); 8] = [
+const PAGES: [(Page, &str, &str, &str); 9] = [
     (Page::General, "\u{E713}", "General", "Start, shortcut, time and language"),
     (Page::Notch, "\u{E737}", "Notch", "Shape, size and behaviour"),
     (Page::Look, "\u{E790}", "Appearance", "Themes, colours and light"),
     (Page::Companion, "\u{E76E}", "Eyes and pet", "Who lives on the notch"),
+    (Page::Tools, "\u{E71D}", "Tools", "What is on the tools page"),
     (Page::Alerts, "\u{EA8F}", "Alerts", "What may take over the notch for a moment"),
     (Page::Privacy, "\u{E72E}", "Privacy", "What WinNotch keeps, and for how long"),
     (Page::Backup, "\u{E8F7}", "Backup", "Your settings and notes, safe in Documents"),

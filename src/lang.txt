@@ -155,3 +155,4 @@ Wide|Breit|Ancho|Large|Largo|Largo|Breed|Szeroki|Geniş|Широкий|Широ�
 Narrow|Schmal|Estrecho|Étroit|Stretto|Estreito|Smal|Wąski|Dar|Узкий|Вузький|細い|좁게|窄|संकरा
 Automatic|Automatisch|Automático|Automatique|Automatico|Automático|Automatisch|Automatyczny|Otomatik|Автоматически|Автоматично|自動|자동|自动|स्वचालित
 Width|Breite|Ancho|Largeur|Larghezza|Largura|Breedte|Szerokość|Genişlik|Ширина|Ширина|幅|너비|宽度|चौड़ाई
+Pin|Anheften|Fijar|Épingler|Fissa|Fixar|Vastmaken|Przypnij|Sabitle|Закрепить|Закріпити|固定|고정|固定|पिन करें
