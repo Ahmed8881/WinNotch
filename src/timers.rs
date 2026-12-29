@@ -1,5 +1,10 @@
 //! Focus rounds, a stopwatch and water reminders.
 
+use std::io;
+
+use crate::store;
+
+const GLASSES: &str = "water.txt";
 pub const WORK: u64 = 25;
 pub const REST: u64 = 5;
 const MINUTE: u64 = 60_000;
@@ -42,43 +47,67 @@ impl Stopwatch {
     }
 }
 
+/// Comes round again and again.
 #[derive(Default)]
-pub struct Water {
-    /// Minutes between reminders; 0 is off.
+pub struct Reminder {
+    /// Minutes in between; 0 is off.
     every: u64,
     next: u64,
 }
 
-impl Water {
-    pub fn change(&mut self, now: u64) {
-        self.every = match self.every {
-            0 => 30,
-            30 => 60,
-            60 => 90,
-            _ => 0,
-        };
-        self.next = now + self.every * MINUTE;
-    }
-
-    pub fn label(&self) -> String {
-        if self.every == 0 {
-            "Water: off".into()
-        } else {
-            format!("Water: {} min", self.every)
+impl Reminder {
+    /// Starts counting again only when the time between has changed.
+    pub fn set(&mut self, every: u64, now: u64) {
+        if self.every != every {
+            self.every = every;
+            self.restart(now);
         }
     }
 
-    /// True once each time a reminder is due.
+    pub fn restart(&mut self, now: u64) {
+        self.next = now + self.every * MINUTE;
+    }
+
+    /// True once each time it is due.
     pub fn due(&mut self, now: u64) -> bool {
         let due = self.every > 0 && now >= self.next;
         if due {
-            self.next = now + self.every * MINUTE;
+            self.restart(now);
         }
         due
     }
 
     pub fn next_wake(&self) -> Option<u64> {
         (self.every > 0).then_some(self.next)
+    }
+}
+
+/// Glasses of water today.
+#[derive(Default)]
+pub struct Glasses {
+    day: i64,
+    count: u32,
+}
+
+impl Glasses {
+    pub fn load() -> Self {
+        let text = store::load(GLASSES);
+        let mut parts = text.split_whitespace();
+        let mut next = || parts.next()?.parse::<i64>().ok();
+        Self { day: next().unwrap_or(0), count: next().map_or(0, |count| count.clamp(0, 99) as u32) }
+    }
+
+    pub fn add(&mut self, today: i64) -> io::Result<()> {
+        *self = Self { day: today, count: (self.today(today) + 1).min(99) };
+        store::save(GLASSES, &format!("{} {}\n", self.day, self.count))
+    }
+
+    pub fn today(&self, today: i64) -> u32 {
+        if self.day == today {
+            self.count
+        } else {
+            0
+        }
     }
 }
 
@@ -99,12 +128,20 @@ mod tests {
     }
 
     #[test]
-    fn water_reminds_once_each_time() {
-        let mut water = Water::default();
+    fn reminds_once_each_time() {
+        let mut water = Reminder::default();
         assert!(!water.due(u64::MAX));
-        water.change(0);
-        assert!(!water.due(30 * MINUTE - 1));
-        assert!(water.due(30 * MINUTE));
-        assert!(!water.due(30 * MINUTE + 1));
+        water.set(120, 0);
+        water.set(120, 5 * MINUTE);
+        assert!(!water.due(120 * MINUTE - 1));
+        assert!(water.due(120 * MINUTE));
+        assert!(!water.due(120 * MINUTE + 1));
+        assert_eq!(water.next_wake(), Some(240 * MINUTE));
+    }
+
+    #[test]
+    fn glasses_start_again_each_day() {
+        let glasses = Glasses { day: 5, count: 3 };
+        assert_eq!((glasses.today(5), glasses.today(6)), (3, 0));
     }
 }
