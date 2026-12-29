@@ -18,7 +18,7 @@ jobs:
       - name: Prepare the download
         run: |
           Copy-Item target/release/winnotch.exe WinNotch-Setup.exe
-          "$((Get-FileHash WinNotch-Setup.exe).Hash.ToLower())  WinNotch-Setup.exe" | Set-Content SHA256SUMS.txt
+          "$((Get-FileHash WinNotch-Setup.exe).Hash.ToLower())  WinNotch-Setup.exe`n" | Set-Content -NoNewline SHA256SUMS.txt
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with: { subject-path: WinNotch-Setup.exe }
       - name: Publish
