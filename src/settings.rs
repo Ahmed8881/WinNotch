@@ -2,9 +2,12 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs, io,
-    path::PathBuf,
+    io,
 };
+
+use crate::store;
+
+const FILE: &str = "settings.txt";
 
 /// A setting with a fixed list of values: how each is saved, and what the user reads.
 pub trait Choice: Copy + PartialEq + 'static {
@@ -179,18 +182,11 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load() -> Self {
-        path().and_then(|p| fs::read_to_string(p).ok()).map_or_else(Self::default, |text| Self::parse(&text))
+        Self::parse(&store::load(FILE))
     }
 
     pub fn save(&self) -> io::Result<()> {
-        let path = path().ok_or(io::ErrorKind::NotFound)?;
-        if let Some(folder) = path.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        // Written beside the real file first, so a crash cannot leave half a file.
-        let draft = path.with_extension("tmp");
-        fs::write(&draft, self.format())?;
-        fs::rename(draft, path)
+        store::save(FILE, &self.format())
     }
 
     pub fn rule(&self, app: &str) -> AppRule {
@@ -254,10 +250,6 @@ impl Settings {
         }
         text
     }
-}
-
-fn path() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("WinNotch").join("settings.txt"))
 }
 
 #[cfg(test)]
