@@ -28,11 +28,18 @@ pub enum Act {
     Clear,
 }
 
-pub struct Shelf(Vec<PathBuf>);
+/// Each file with its size, which is looked up once: a network drive can be slow.
+pub struct Shelf(Vec<(PathBuf, String)>);
 
 impl Shelf {
     pub fn load() -> Self {
-        Self(store::load(FILE).lines().map(PathBuf::from).collect())
+        Self(store::load(FILE).lines().map(|path| (path.into(), String::new())).collect())
+    }
+
+    pub fn refresh(&mut self) {
+        for (path, details) in &mut self.0 {
+            *details = describe(path);
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -40,12 +47,13 @@ impl Shelf {
     }
 
     pub fn path(&self, index: usize) -> Option<&Path> {
-        self.0.get(index).map(PathBuf::as_path)
+        self.0.get(index).map(|(path, _)| path.as_path())
     }
 
     pub fn add(&mut self, paths: Vec<PathBuf>) -> io::Result<()> {
-        self.0.retain(|path| !paths.contains(path));
-        self.0.splice(0..0, paths);
+        self.0.retain(|(path, _)| !paths.contains(path));
+        self.0.splice(0..0, paths.into_iter().map(|path| (path, String::new())));
+        self.refresh();
         self.save()
     }
 
@@ -62,7 +70,7 @@ impl Shelf {
     }
 
     fn save(&self) -> io::Result<()> {
-        store::save(FILE, &self.0.iter().map(|path| format!("{}\n", path.display())).collect::<String>())
+        store::save(FILE, &self.0.iter().map(|(path, _)| format!("{}\n", path.display())).collect::<String>())
     }
 
     pub fn items(&self, scroll: usize) -> Vec<Item> {
@@ -70,12 +78,12 @@ impl Shelf {
             return vec![label(110.0, 40.0, Look::Muted, "Drop files on the notch to keep them here")];
         }
         let mut items = Vec::new();
-        for (row, (index, path)) in self.0.iter().enumerate().skip(scroll).take(ROWS).enumerate() {
+        for (row, (index, (path, details))) in self.0.iter().enumerate().skip(scroll).take(ROWS).enumerate() {
             let (left, top, right, bottom) = panel::row_area(row);
             let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
             let area = (left, top, right - 38.0, bottom);
             items.push(button(area, Look::Row, &name, Action::Shelf(Act::Open(index))));
-            items.push(Item { area, look: Look::Value, text: describe(path), action: None });
+            items.push(Item { area, look: Look::Value, text: details.clone(), action: None });
             let remove = Action::Shelf(Act::Remove(index));
             items.push(button((right - 32.0, top, right, bottom), Look::Icon, icon::CLOSE, remove));
         }

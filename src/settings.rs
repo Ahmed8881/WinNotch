@@ -158,6 +158,9 @@ pub struct Settings {
     pub eyes: bool,
     pub visibility: Visibility,
     pub hide_in_fullscreen: bool,
+    /// Show processor and memory use over fullscreen apps.
+    pub game_stats: bool,
+    pub screen_time: bool,
     pub hover: Hover,
     pub accent: Accent,
     /// By program file name, in lower case.
@@ -172,6 +175,8 @@ impl Default for Settings {
             eyes: true,
             visibility: Visibility::Smart,
             hide_in_fullscreen: true,
+            game_stats: false,
+            screen_time: true,
             hover: Hover::Normal,
             accent: Accent::Cyan,
             apps: BTreeMap::new(),
@@ -218,6 +223,8 @@ impl Settings {
                 "eyes" => set(&mut settings.eyes, value),
                 "visibility" => set(&mut settings.visibility, value),
                 "hide_in_fullscreen" => set(&mut settings.hide_in_fullscreen, value),
+                "game_stats" => set(&mut settings.game_stats, value),
+                "screen_time" => set(&mut settings.screen_time, value),
                 "hover" => set(&mut settings.hover, value),
                 "accent" => set(&mut settings.accent, value),
                 name => {
@@ -235,10 +242,12 @@ impl Settings {
 
     fn format(&self) -> String {
         let mut text = format!(
-            "eyes={}\nvisibility={}\nhide_in_fullscreen={}\nhover={}\naccent={}\n",
+            "eyes={}\nvisibility={}\nhide_in_fullscreen={}\ngame_stats={}\nscreen_time={}\nhover={}\naccent={}\n",
             self.eyes.saved(),
             self.visibility.saved(),
             self.hide_in_fullscreen.saved(),
+            self.game_stats.saved(),
+            self.screen_time.saved(),
             self.hover.saved(),
             self.accent.saved()
         );
@@ -262,6 +271,8 @@ mod tests {
             eyes: false,
             visibility: Visibility::Hidden,
             hide_in_fullscreen: false,
+            game_stats: true,
+            screen_time: false,
             hover: Hover::Click,
             accent: Accent::Violet,
             ..Settings::default()

@@ -22,8 +22,9 @@ use crate::{
     panel::{Area, Item, Look, HEIGHT, WIDTH},
 };
 
-const RESTING: (f32, f32) = (200.0, 32.0);
-const SMALL: (f32, f32) = (120.0, 6.0);
+pub const RESTING: (f32, f32) = (200.0, 32.0);
+/// A thin bar, without text or eyes.
+pub const SMALL: (f32, f32) = (120.0, 6.0);
 const OPEN: (f32, f32) = (WIDTH, HEIGHT);
 /// Middle of the eyes while resting.
 const RESTING_EYES: (f32, f32) = (46.0, 16.0);
@@ -38,8 +39,8 @@ const HOVER: D2D1_COLOR_F = rgb(68, 68, 76);
 /// Everything on screen. Equal frames look the same, so the second is not drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
-    /// Rests as a thin bar instead of the usual size.
-    pub small: bool,
+    /// Size while resting.
+    pub rest: (f32, f32),
     pub accent: led::Color,
     pub openness: f32,
     pub eyes: Option<Pose>,
@@ -115,20 +116,19 @@ impl Renderer {
     }
 
     /// Size in pixels of the notch at this openness.
-    pub fn size(&self, openness: f32, small: bool) -> SIZE {
-        let resting = if small { SMALL } else { RESTING };
+    pub fn size(&self, openness: f32, rest: (f32, f32)) -> SIZE {
         SIZE {
-            cx: (mix(resting.0, OPEN.0, openness) * self.scale).round() as i32,
-            cy: (mix(resting.1, OPEN.1, openness) * self.scale).round() as i32,
+            cx: (mix(rest.0, OPEN.0, openness) * self.scale).round() as i32,
+            cy: (mix(rest.1, OPEN.1, openness) * self.scale).round() as i32,
         }
     }
 
     /// `shown` is what is on screen now, if anything.
     pub fn draw(&self, window: HWND, center_x: i32, top: i32, frame: &Frame, shown: Option<&Frame>) -> Result<()> {
         if let (Some(pose), true) = (frame.eyes, shown.is_some_and(|shown| only_resting_eyes_moved(shown, frame))) {
-            return self.draw_resting_eyes(window, pose, frame.accent);
+            return self.draw_resting_eyes(window, pose, frame);
         }
-        let size = self.size(frame.openness, frame.small);
+        let size = self.size(frame.openness, frame.rest);
         let (width, height) = (size.cx as f32 / self.scale, size.cy as f32 / self.scale);
         let all = RECT { left: 0, top: 0, right: size.cx, bottom: size.cy };
         unsafe {
@@ -146,12 +146,12 @@ impl Renderer {
             let middle = (mix(RESTING_EYES.0, x, open), mix(RESTING_EYES.1, y, open));
             self.paint_eyes(middle, mix(1.0, scale, open), pose, open, frame.accent);
         }
-        self.present(window, Some(POINT { x: center_x - size.cx / 2, y: top }), Some(size), all)
+        self.present(window, Some(POINT { x: center_x - size.cx / 2, y: top }), size, all)
     }
 
     /// The eyes move far more often than anything else, so they get redrawn on their own.
-    fn draw_resting_eyes(&self, window: HWND, pose: Pose, accent: led::Color) -> Result<()> {
-        self.paint_eyes(RESTING_EYES, 1.0, pose, 0.0, accent);
+    fn draw_resting_eyes(&self, window: HWND, pose: Pose, frame: &Frame) -> Result<()> {
+        self.paint_eyes(RESTING_EYES, 1.0, pose, 0.0, frame.accent);
         let (x, y) = RESTING_EYES;
         let area = RECT {
             left: ((x - led::HALF.0) * self.scale).floor() as i32,
@@ -159,7 +159,7 @@ impl Renderer {
             right: ((x + led::HALF.0) * self.scale).ceil() as i32,
             bottom: ((y + led::HALF.1) * self.scale).ceil() as i32,
         };
-        self.present(window, None, None, area)
+        self.present(window, None, self.size(0.0, frame.rest), area)
     }
 
     fn paint_eyes(&self, (x, y): (f32, f32), size: f32, pose: Pose, happy: f32, accent: led::Color) {
@@ -167,18 +167,17 @@ impl Renderer {
         led::paint(&mut canvas, (x * self.scale, y * self.scale), size * self.scale, pose, happy, accent);
     }
 
-    fn present(&self, window: HWND, position: Option<POINT>, size: Option<SIZE>, changed: RECT) -> Result<()> {
+    fn present(&self, window: HWND, position: Option<POINT>, size: SIZE, changed: RECT) -> Result<()> {
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             SourceConstantAlpha: 255,
             AlphaFormat: AC_SRC_ALPHA as u8,
             ..Default::default()
         };
-        let resting = self.size(0.0, false);
         let info = UPDATELAYEREDWINDOWINFO {
             cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
             pptDst: position.as_ref().map_or(std::ptr::null(), |p| p),
-            psize: size.as_ref().unwrap_or(&resting),
+            psize: &size,
             hdcSrc: self.surface.dc,
             pptSrc: &POINT::default(),
             pblend: &blend,
@@ -193,7 +192,7 @@ impl Renderer {
         let open = frame.openness;
         // The resting text fades out in the first half of opening, the panel fades in after it.
         let (resting, panel) =
-            (if frame.small { 0.0 } else { (1.0 - open * 2.0).max(0.0) }, (open * 2.0 - 1.0).max(0.0));
+            (if frame.rest == SMALL { 0.0 } else { (1.0 - open * 2.0).max(0.0) }, (open * 2.0 - 1.0).max(0.0));
         let mut left = 12.0;
         if frame.eyes.is_some() {
             left = 78.0;
@@ -273,6 +272,24 @@ impl Renderer {
                     alpha,
                 );
             }
+            Look::Meter(level) => {
+                self.fill(area, 8.0, BUTTON, alpha);
+                let end = area.0 + (area.2 - area.0) * level.clamp(0.0, 1.0);
+                // Narrower than its corners it would bulge out.
+                if end - area.0 >= 16.0 {
+                    self.fill((area.0, top, end, bottom), 8.0, tint(accent), alpha * 0.25);
+                }
+                return;
+            }
+            Look::Column(level) => {
+                self.fill(area, 4.0, BUTTON, alpha);
+                let filled = (bottom - top) * level.clamp(0.0, 1.0);
+                if filled >= 8.0 {
+                    self.fill((area.0, bottom - filled, area.2, bottom), 4.0, tint(accent), alpha);
+                }
+                return;
+            }
+            Look::GlyphOff => (&self.large_icon, GREY, None),
             Look::Glyph => (&self.large_icon, tint(accent), None),
             Look::Field { lines, caret } => return self.field(&item.text, area, lines, caret, WHITE, hover, alpha),
             Look::Hint { lines, caret } => {

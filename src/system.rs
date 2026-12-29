@@ -10,7 +10,11 @@ use windows::{
             SystemInformation::{GetLocalTime, GetTickCount64},
             Threading::*,
         },
-        UI::{Shell::ShellExecuteW, WindowsAndMessaging::*},
+        UI::{
+            Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
+            Shell::ShellExecuteW,
+            WindowsAndMessaging::*,
+        },
     },
 };
 
@@ -70,6 +74,14 @@ pub fn open(target: &str) {
     unsafe {
         ShellExecuteW(None, PCWSTR::null(), &HSTRING::from(target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
     }
+}
+
+/// Milliseconds since the keyboard or mouse was last used.
+pub fn idle() -> u64 {
+    let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    let _ = unsafe { GetLastInputInfo(&mut last) };
+    // The last use is counted in 32 bits, which start over every 49 days.
+    u64::from((now() as u32).wrapping_sub(last.dwTime))
 }
 
 pub fn pointer() -> Option<POINT> {

@@ -33,6 +33,10 @@ pub enum Tab {
     Calendar,
     Clocks,
     Units,
+    ScreenTime,
+    Monitor,
+    Sounds,
+    Message,
 }
 
 const TABS: [(Tab, &str); 6] = [
@@ -52,6 +56,10 @@ const TOOLS: &[(Tab, &str, &str)] = &[
     (Tab::Links, "\u{E71B}", "Links"),
     (Tab::Clocks, "\u{E909}", "Clocks"),
     (Tab::Units, "\u{E8EF}", "Units"),
+    (Tab::ScreenTime, "\u{E7F4}", "Screen time"),
+    (Tab::Monitor, icon::MONITOR, "System"),
+    (Tab::Sounds, "\u{EC4F}", "Sounds"),
+    (Tab::Message, icon::MESSAGE, "Message"),
 ];
 
 /// Glyphs in the Segoe MDL2 Assets font.
@@ -67,6 +75,9 @@ pub mod icon {
     pub const BACK: &str = "\u{E76B}";
     pub const FORWARD: &str = "\u{E76C}";
     pub const CHECK: &str = "\u{E73E}";
+    pub const MONITOR: &str = "\u{E9D9}";
+    pub const MESSAGE: &str = "\u{E8BD}";
+    pub const WATER: &str = "\u{EB42}";
     pub const PIN: &str = "\u{E718}";
     pub const CLOSE: &str = "\u{E711}";
     pub const ALERT: &str = "\u{E7BA}";
@@ -85,6 +96,13 @@ pub enum Action {
     Open(Tab),
     StartTimer(u64),
     CancelTimer,
+    Focus,
+    Stopwatch,
+    Water,
+    ScreenLimit,
+    Sound(usize),
+    StopSounds,
+    ShowMessage,
     Copy(usize),
     ClearClipboard,
     Media(Command),
@@ -107,6 +125,8 @@ pub enum Setting {
     Hover,
     Fullscreen,
     Autostart,
+    GameStats,
+    ScreenTime,
     Alert(Alert),
     /// The rule for the program in front.
     App,
@@ -140,6 +160,11 @@ pub enum Look {
     /// A large button with room for a glyph above its name.
     Tile,
     Glyph,
+    GlyphOff,
+    /// A row filled up to this level, from 0 to 1.
+    Meter(f32),
+    /// The same, standing up.
+    Column(f32),
     /// Text being edited, with the caret before this unit while typing.
     Field {
         lines: bool,
@@ -167,6 +192,10 @@ pub struct View<'a> {
     pub date: &'a str,
     pub track: Option<&'a Track>,
     pub countdown: &'a str,
+    pub focus: bool,
+    pub stopwatch: Option<&'a str>,
+    pub stopwatch_runs: bool,
+    pub water: &'a str,
     pub clips: &'a [String],
     pub settings: &'a [(Setting, String, &'static str)],
     /// Index of the first row shown.
@@ -200,12 +229,22 @@ pub fn items(view: &View) -> Vec<Item> {
             }
         },
         Tab::Timer => {
-            list.push(label(72.0, 60.0, Look::Heading, view.countdown));
+            list.push(label(72.0, 60.0, Look::Heading, view.stopwatch.unwrap_or(view.countdown)));
             for (area, minutes) in row(5, 70.0, 152.0, 34.0).zip([1, 5, 10, 25]) {
                 list.push(button(area, Look::Button, &format!("{minutes} min"), Action::StartTimer(minutes)));
             }
             if let Some(area) = row(5, 70.0, 152.0, 34.0).last() {
                 list.push(button(area, Look::Button, "Cancel", Action::CancelTimer));
+            }
+            let focus = if view.focus { "Focus: on" } else { "Focus" };
+            let stopwatch = match view.stopwatch {
+                Some(_) if view.stopwatch_runs => "Pause",
+                Some(_) => "Continue",
+                None => "Stopwatch",
+            };
+            let more = [(focus, Action::Focus), (stopwatch, Action::Stopwatch), (view.water, Action::Water)];
+            for (area, (text, action)) in row(3, 122.0, 194.0, 34.0).zip(more) {
+                list.push(button(area, Look::Button, text, action));
             }
         }
         Tab::Clipboard if view.clips.is_empty() => {
@@ -238,7 +277,7 @@ pub fn items(view: &View) -> Vec<Item> {
             }
         }
         // Drawn by the tool itself.
-        Tab::Notes | Tab::Links | Tab::Shelf | Tab::Calendar | Tab::Clocks | Tab::Units => {}
+        _ => {}
     }
     list
 }
@@ -305,6 +344,10 @@ mod tests {
             date: "today",
             track,
             countdown: "0:00",
+            focus: false,
+            stopwatch: None,
+            stopwatch_runs: false,
+            water: "",
             clips,
             settings: SETTINGS,
             scroll: 0,

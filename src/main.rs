@@ -13,15 +13,19 @@ mod eyes;
 mod led;
 mod links;
 mod media;
+mod monitor;
 mod notch;
 mod notes;
 mod panel;
 mod render;
+mod screentime;
 mod settings;
 mod shelf;
 mod signals;
+mod sounds;
 mod store;
 mod system;
+mod timers;
 mod tray;
 mod units;
 mod visibility;
@@ -69,13 +73,17 @@ use editor::{Editor, Step};
 use eyes::Eyes;
 use links::Links;
 use media::{Media, Track};
+use monitor::Monitor;
 use notch::{Notch, Phase};
 use notes::Notes;
 use panel::{icon, Action, Setting, Tab, View};
 use render::{Frame, Renderer};
+use screentime::ScreenTime;
 use settings::{Alert, Choice, Settings};
 use shelf::Shelf;
 use signals::Signal;
+use sounds::Sounds;
+use timers::{Stopwatch, Water};
 use units::Units;
 use visibility::{presence, Front, Presence};
 
@@ -111,6 +119,16 @@ struct App {
     calendar: Calendar,
     clocks: Clocks,
     units: Units,
+    /// Focus rounds: `Some(true)` is work, `Some(false)` a break.
+    focus: Option<bool>,
+    stopwatch: Stopwatch,
+    water: Water,
+    screen_time: ScreenTime,
+    /// When screen time was last written to disk.
+    screen_time_saved: u64,
+    monitor: Monitor,
+    sounds: Sounds,
+    message: Editor,
     /// Where the mouse button went down.
     pressed: Option<(f32, f32)>,
     /// The keyboard goes to the notch, which stays open meanwhile.
@@ -173,6 +191,14 @@ impl App {
             calendar: Calendar::load(system::local_minutes()),
             clocks: Clocks::load(),
             units: Units::default(),
+            focus: None,
+            stopwatch: Stopwatch::default(),
+            water: Water::default(),
+            screen_time: ScreenTime::load(),
+            screen_time_saved: now,
+            monitor: Monitor::default(),
+            sounds: Sounds::default(),
+            message: Editor::default(),
             pressed: None,
             typing: false,
             typed_from: HWND::default(),
@@ -199,10 +225,25 @@ impl App {
     fn wake(&mut self) {
         let now = system::now();
         if self.countdown.finish(now) {
-            self.show("timer-done", icon::TIMER, "Timer done", Priority::Alert, Some(ALERT));
+            let text = match self.focus {
+                None => "Timer done",
+                Some(true) => "Take a break",
+                Some(false) => "Time to focus",
+            };
+            if let Some(working) = &mut self.focus {
+                *working = !*working;
+                self.countdown.start(if *working { timers::WORK } else { timers::REST }, now);
+            }
+            self.show("timer-done", icon::TIMER, text, Priority::Alert, Some(ALERT));
             unsafe {
                 let _ = MessageBeep(MB_ICONEXCLAMATION);
             }
+        }
+        if self.water.due(now) {
+            self.show("water", icon::WATER, "Drink water", Priority::Alert, Some(ALERT));
+        }
+        if self.screen_time.counted_at().is_some_and(|at| now - at >= 60_000) {
+            self.count_screen_time();
         }
         let minute = system::local_minutes();
         for title in self.calendar.due(minute) {
@@ -211,7 +252,17 @@ impl App {
                 let _ = MessageBeep(MB_ICONASTERISK);
             }
         }
-        let presence = presence(&self.settings, self.front, self.front_program.as_deref());
+        let stats = self.settings.game_stats && self.front == Front::Fullscreen && self.screen_on;
+        let measured =
+            (stats || self.tab == Tab::Monitor && self.notch.openness(now) > 0.0).then(|| self.monitor.update(now));
+        if stats {
+            let text = format!("CPU {:.0}%  RAM {:.0}%", self.monitor.cpu * 100.0, self.monitor.memory * 100.0);
+            self.show("stats", icon::MONITOR, &text, Priority::Media, None);
+        } else {
+            self.activities.clear("stats");
+        }
+        let presence =
+            if stats { Presence::Full } else { presence(&self.settings, self.front, self.front_program.as_deref()) };
         // Something short-lived, unlike a running timer or a playing song.
         let event = self.activities.current(now).is_some_and(|activity| activity.expires.is_some());
         let small = presence != Presence::Full && !(event && presence != Presence::Gone);
@@ -239,7 +290,8 @@ impl App {
                 let left = system::clock().2 + (at - minute - 1).clamp(0, 60) as u64 * 60_000;
                 now + left
             });
-            self.sleep_until([self.countdown.ends_at(), self.save_at, reminder].into_iter().flatten().min(), now);
+            let wakes = [self.countdown.ends_at(), self.water.next_wake(), self.save_at, reminder];
+            self.sleep_until(wakes.into_iter().flatten().min(), now);
             return;
         }
 
@@ -253,12 +305,22 @@ impl App {
             Some(activity) => (activity.icon, activity.text.clone(), activity.level),
             None => ("", time.clone(), None),
         };
+        let rest = if small {
+            render::SMALL
+        } else {
+            // Room for longer texts, up to a point.
+            let extra = text.chars().count().saturating_sub(11) as f32 * 8.0;
+            ((render::RESTING.0 + extra).min(400.0), render::RESTING.1)
+        };
         let openness = self.notch.openness(now);
         let mut wakes = vec![self.notch.next_wake(now), self.countdown.next_wake(now), self.activities.next_wake()];
-        wakes.extend([Some(now + until_minute), self.save_at]);
+        wakes.extend([Some(now + until_minute), self.save_at, self.water.next_wake(), measured]);
+        if self.tab == Tab::Timer && openness > 0.0 {
+            wakes.push(self.stopwatch.next_wake(now));
+        }
         // The thin bar has no room for them until it has grown.
         let eyes = (self.settings.eyes && (!small || openness > 0.5)).then(|| {
-            let pose = self.eyes.update(self.pointer_from_center(openness, small), now);
+            let pose = self.eyes.update(self.pointer_from_center(openness, rest), now);
             wakes.push(Some(self.eyes.next_wake(now)));
             pose
         });
@@ -271,6 +333,10 @@ impl App {
                 date: &date,
                 track: self.track.as_ref(),
                 countdown: &self.countdown.text(now),
+                focus: self.focus.is_some(),
+                stopwatch: self.stopwatch.text(now).as_deref(),
+                stopwatch_runs: self.stopwatch.running(),
+                water: &self.water.label(),
                 clips: self.clips.items(),
                 settings: &settings,
                 scroll: self.scroll,
@@ -282,6 +348,13 @@ impl App {
                 Tab::Calendar => self.calendar.items(minute.div_euclid(24 * 60), self.typing),
                 Tab::Clocks => self.clocks.items(self.scroll),
                 Tab::Units => self.units.items(self.typing),
+                Tab::ScreenTime => self.screen_time.items(minute.div_euclid(24 * 60)),
+                Tab::Monitor => self.monitor.items(),
+                Tab::Sounds => self.sounds.items(),
+                Tab::Message => vec![
+                    panel::field(92.0, 124.0, &self.message, self.typing, "Something to show on the notch"),
+                    panel::button((172.0, 140.0, 268.0, 172.0), panel::Look::Button, "Show", Action::ShowMessage),
+                ],
                 _ => Vec::new(),
             });
             items
@@ -292,7 +365,7 @@ impl App {
 
         let accent = self.settings.accent.rgb();
         let frame =
-            Frame { small, accent, openness, eyes, big_eyes: self.tab == Tab::Home, icon, text, level, items, hover };
+            Frame { rest, accent, openness, eyes, big_eyes: self.tab == Tab::Home, icon, text, level, items, hover };
         if self.shown.as_ref() != Some(&frame) {
             // A failed draw is tried again on the next wake.
             let drawn = self.renderer.draw(self.window, self.center_x, self.top, &frame, self.shown.as_ref()).is_ok();
@@ -371,6 +444,7 @@ impl App {
     /// Nothing is drawn while the screen is off.
     fn screen_changed(&mut self, on: bool) {
         self.screen_on = on;
+        self.count_screen_time();
         self.wake();
     }
 
@@ -387,8 +461,11 @@ impl App {
             Action::Open(tab) => {
                 self.stop_typing();
                 (self.tab, self.scroll) = (tab, 0);
-                if tab == Tab::Calendar {
-                    self.calendar.show_today(system::local_minutes());
+                match tab {
+                    Tab::Calendar => self.calendar.show_today(system::local_minutes()),
+                    Tab::Shelf => self.shelf.refresh(),
+                    Tab::ScreenTime => self.count_screen_time(),
+                    _ => {}
                 }
             }
             Action::Type => {
@@ -433,8 +510,32 @@ impl App {
                 self.report_save(saved);
             }
             Action::Unit(act) => self.units.act(act),
-            Action::StartTimer(minutes) => self.countdown.start(minutes, system::now()),
-            Action::CancelTimer => self.countdown.cancel(),
+            Action::StartTimer(minutes) => {
+                (self.focus, self.stopwatch) = (None, Stopwatch::default());
+                self.countdown.start(minutes, system::now());
+            }
+            Action::CancelTimer => {
+                (self.focus, self.stopwatch) = (None, Stopwatch::default());
+                self.countdown.cancel();
+            }
+            Action::Focus => {
+                self.stopwatch = Stopwatch::default();
+                if self.focus.take().is_some() {
+                    self.countdown.cancel();
+                } else {
+                    self.focus = Some(true);
+                    self.countdown.start(timers::WORK, system::now());
+                }
+            }
+            Action::Stopwatch => self.stopwatch.toggle(system::now()),
+            Action::Water => self.water.change(system::now()),
+            Action::ScreenLimit => {
+                self.screen_time.change_limit();
+                self.save_screen_time();
+            }
+            Action::Sound(sound) => self.sounds.change(sound),
+            Action::StopSounds => self.sounds.stop(),
+            Action::ShowMessage => self.show_message(),
             Action::Media(command) => self.media.send(command),
             Action::ClearClipboard => {
                 self.clips.clear();
@@ -508,9 +609,9 @@ impl App {
         self.wake();
     }
 
-    fn pointer_from_center(&self, openness: f32, small: bool) -> (f32, f32) {
+    fn pointer_from_center(&self, openness: f32, rest: (f32, f32)) -> (f32, f32) {
         let Some(point) = system::pointer() else { return (0.0, 0.0) };
-        let middle = self.top + self.renderer.size(openness, small).cy / 2;
+        let middle = self.top + self.renderer.size(openness, rest).cy / 2;
         ((point.x - self.center_x) as f32 / self.scale, (point.y - middle) as f32 / self.scale)
     }
 
@@ -544,6 +645,7 @@ impl App {
     fn front_changed(&mut self) {
         self.front = system::front(self.window).unwrap_or(self.front);
         self.front_program = system::front_program();
+        self.count_screen_time();
         // Clicking into another app puts the notch away.
         self.summoned = false;
         // Follow only the front app's own thread, so other apps moving about do not wake us.
@@ -603,6 +705,7 @@ impl App {
             Tab::Links => Some(&mut self.links.editor),
             Tab::Calendar => Some(&mut self.calendar.editor),
             Tab::Units => Some(&mut self.units.editor),
+            Tab::Message => Some(&mut self.message),
             _ => None,
         }
     }
@@ -698,11 +801,51 @@ impl App {
         if self.tab == Tab::Links {
             self.link(links::Act::Go);
         }
+        if self.tab == Tab::Message {
+            self.show_message();
+        }
         if self.tab == Tab::Calendar {
             let saved = self.calendar.act(calendar::Act::Add);
             self.report_save(saved);
         }
         self.wake();
+    }
+
+    fn show_message(&mut self) {
+        let text = self.message.text().trim().to_owned();
+        if !text.is_empty() {
+            self.stop_typing();
+            self.show("message", icon::MESSAGE, &text, Priority::Alert, Some(ALERT));
+        }
+    }
+
+    fn count_screen_time(&mut self) {
+        let now = system::now();
+        let today = system::local_minutes().div_euclid(24 * 60);
+        // Watching a film leaves the keyboard alone.
+        let playing = self.track.as_ref().is_some_and(|track| track.playing);
+        let idle = if playing { 0 } else { system::idle() };
+        let program = self.front_program.as_deref().filter(|_| self.screen_on && self.settings.screen_time);
+        self.screen_time.follow(program, idle, today, now);
+        if self.screen_time.over_limit(today) {
+            let (icon, text) = self.screen_time.limit_text();
+            self.show("limit", icon, &text, Priority::Alert, Some(ALERT));
+        }
+        if now - self.screen_time_saved >= 5 * 60_000 {
+            self.save_screen_time();
+        }
+    }
+
+    fn save_screen_time(&mut self) {
+        self.screen_time_saved = system::now();
+        let saved = self.screen_time.save(system::local_minutes().div_euclid(24 * 60));
+        self.report_save(saved);
+    }
+
+    fn quit(&mut self) {
+        self.save_typed();
+        self.count_screen_time();
+        self.save_screen_time();
     }
 
     fn link(&mut self, act: links::Act) {
@@ -724,6 +867,8 @@ impl App {
             (Setting::Accent, "Colour".into(), settings.accent.label()),
             (Setting::Hover, "Open with".into(), settings.hover.label()),
             (Setting::Fullscreen, "Hide in fullscreen".into(), settings.hide_in_fullscreen.label()),
+            (Setting::GameStats, "Stats over fullscreen apps".into(), settings.game_stats.label()),
+            (Setting::ScreenTime, "Count screen time".into(), settings.screen_time.label()),
             (Setting::Autostart, "Start with Windows".into(), self.autostart.label()),
         ];
         for (alert, _, name) in Alert::ALL {
@@ -746,6 +891,11 @@ impl App {
             Setting::Accent => settings.accent = settings.accent.next(),
             Setting::Hover => settings.hover = settings.hover.next(),
             Setting::Fullscreen => settings.hide_in_fullscreen = !settings.hide_in_fullscreen,
+            Setting::GameStats => settings.game_stats = !settings.game_stats,
+            Setting::ScreenTime => {
+                settings.screen_time = !settings.screen_time;
+                self.count_screen_time();
+            }
             Setting::Autostart => {
                 if autostart::set(!self.autostart).is_err() {
                     self.show("settings", icon::ALERT, "Windows refused", Priority::Notice, Some(NOTICE));
@@ -873,7 +1023,7 @@ extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam
             _ => {}
         },
         WM_DESTROY => unsafe {
-            with_app(App::save_typed);
+            with_app(App::quit);
             let _ = RemoveClipboardFormatListener(window);
             tray::remove(window);
             PostQuitMessage(0);
@@ -890,6 +1040,9 @@ extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam
 fn power_broadcast(wparam: WPARAM, lparam: LPARAM) {
     if wparam.0 as u32 == PBT_APMPOWERSTATUSCHANGE {
         with_app(App::power_changed);
+    }
+    if let sleeping @ (PBT_APMSUSPEND | PBT_APMRESUMESUSPEND) = wparam.0 as u32 {
+        with_app(|app| app.screen_changed(sleeping == PBT_APMRESUMESUSPEND));
     }
     if wparam.0 as u32 == PBT_POWERSETTINGCHANGE {
         // SAFETY: Windows passes this structure with this message.
