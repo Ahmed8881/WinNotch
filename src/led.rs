@@ -1,0 +1,117 @@
+//! Paints the robotic eyes straight into pixels.
+//!
+//! Direct2D costs about 0.6 ms per frame however little it draws. The eyes move many times a
+//! second, so they skip it.
+
+use crate::eyes::Pose;
+
+type Color = [f32; 3];
+const VISOR: Color = [16.0, 24.0, 32.0];
+const LED: Color = [90.0, 220.0, 255.0];
+
+/// Half the size of the visor, at scale 1.
+pub const HALF: (f32, f32) = (25.0, 11.0);
+const GLOW: f32 = 3.0;
+
+pub struct Canvas<'a> {
+    /// Opaque `0xAARRGGBB`, row by row.
+    pub pixels: &'a mut [u32],
+    pub width: usize,
+}
+
+/// `x` and `y` are the middle of the eyes in pixels and `scale` is pixels per unit.
+/// `happy` runs from 0 to 1 and raises the lower lids, leaving two arches.
+/// The visor must sit on black.
+pub fn paint(canvas: &mut Canvas, (x, y): (f32, f32), scale: f32, pose: Pose, happy: f32) {
+    let height = canvas.pixels.len() / canvas.width;
+    let (half_w, half_h) = (HALF.0 * scale, HALF.1 * scale);
+    let eye_h = (6.5 * (1.0 - pose.lid)).max(0.7) * scale;
+    let eye_w = 4.5 * scale;
+    let radius = eye_h.min(4.0 * scale);
+    let eye_y = pose.y * 2.0 * scale;
+    let lower_lid = half_h + (eye_y + eye_h * 0.3 - half_h) * happy;
+
+    let span = |middle: f32, half: f32, limit: usize| {
+        ((middle - half).floor().max(0.0) as usize)..((middle + half).ceil().max(0.0) as usize).min(limit)
+    };
+    for row in span(y, half_h, height) {
+        let dy = row as f32 + 0.5 - y;
+        let lid = coverage(dy - lower_lid);
+        for column in span(x, half_w, canvas.width) {
+            let dx = column as f32 + 0.5 - x;
+            let visor = coverage(rounded(dx, dy, half_w, half_h, 9.0 * scale));
+            // The two eyes mirror each other around where they are looking.
+            let from_eye = (dx - pose.x * 5.0 * scale).abs() - 9.0 * scale;
+            let distance = rounded(from_eye, dy - eye_y, eye_w, eye_h, radius);
+            let glow = (1.0 - distance / (GLOW * scale)).clamp(0.0, 1.0);
+            let light = coverage(distance).max(glow * glow * 0.4) * lid;
+            canvas.pixels[row * canvas.width + column] = blend(light, visor);
+        }
+    }
+}
+
+fn blend(light: f32, visor: f32) -> u32 {
+    (0..3).fold(0xFF, |pixel, i| pixel << 8 | ((VISOR[i] + (LED[i] - VISOR[i]) * light) * visor + 0.5) as u32)
+}
+
+/// How much of a pixel is inside a shape whose edge is `distance` away.
+fn coverage(distance: f32) -> f32 {
+    (0.5 - distance).clamp(0.0, 1.0)
+}
+
+/// Distance to a rounded box centred on zero; negative inside.
+fn rounded(x: f32, y: f32, half_w: f32, half_h: f32, radius: f32) -> f32 {
+    let (x, y) = (x.abs() - half_w + radius, y.abs() - half_h + radius);
+    let outside = if x > 0.0 && y > 0.0 { (x * x + y * y).sqrt() } else { x.max(y) };
+    outside - radius
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WIDTH: usize = 60;
+    const BLACK: u32 = 0xFF00_0000;
+
+    fn picture(pose: Pose, happy: f32) -> Vec<u32> {
+        let mut pixels = vec![BLACK; WIDTH * 30];
+        paint(&mut Canvas { pixels: &mut pixels, width: WIDTH }, (30.0, 15.0), 1.0, pose, happy);
+        pixels
+    }
+
+    fn lit(pixels: &[u32]) -> usize {
+        pixels.iter().filter(|&&p| p == 0xFF5A_DCFF).count()
+    }
+
+    #[test]
+    fn looks_straight_ahead_symmetrically() {
+        let pixels = picture(Pose::default(), 0.0);
+        assert!(lit(&pixels) > 100);
+        for row in pixels.chunks(WIDTH) {
+            assert!(row.iter().eq(row.iter().rev()));
+        }
+    }
+
+    #[test]
+    fn blinking_and_smiling_show_less_light() {
+        let open = lit(&picture(Pose::default(), 0.0));
+        assert!(lit(&picture(Pose { lid: 1.0, ..Pose::default() }, 0.0)) < open / 4);
+        assert!(lit(&picture(Pose::default(), 1.0)) < open);
+    }
+
+    #[test]
+    fn stays_inside_the_visor_and_repaints_cleanly() {
+        let looking = Pose { x: 1.0, y: -1.0, lid: 0.0 };
+        let mut pixels = picture(looking, 0.0);
+        assert!(pixels[..WIDTH * 3].iter().all(|&p| p == BLACK));
+        paint(&mut Canvas { pixels: &mut pixels, width: WIDTH }, (30.0, 15.0), 1.0, Pose::default(), 0.0);
+        assert_eq!(pixels, picture(Pose::default(), 0.0));
+    }
+
+    #[test]
+    fn off_the_canvas_is_ignored() {
+        let mut pixels = vec![BLACK; 100];
+        paint(&mut Canvas { pixels: &mut pixels, width: 10 }, (2.0, 2.0), 1.0, Pose::default(), 0.0);
+        paint(&mut Canvas { pixels: &mut pixels, width: 10 }, (-500.0, 900.0), 1.0, Pose::default(), 0.0);
+    }
+}
