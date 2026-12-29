@@ -33,6 +33,13 @@ pub fn save(name: &str, text: &str) -> io::Result<()> {
     fs::rename(draft, path)
 }
 
+pub fn remove(name: &str) -> io::Result<()> {
+    match fs::remove_file(path(name)?) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// Fields separated by tabs on one line.
 pub fn line(fields: &[&str]) -> String {
     let escaped: Vec<String> =

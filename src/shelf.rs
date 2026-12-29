@@ -50,6 +50,10 @@ impl Shelf {
         self.0.get(index).map(|(path, _)| path.as_path())
     }
 
+    pub fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.0.iter().map(|(path, _)| path.as_path())
+    }
+
     pub fn add(&mut self, paths: Vec<PathBuf>) -> io::Result<()> {
         self.0.retain(|(path, _)| !paths.contains(path));
         self.0.splice(0..0, paths.into_iter().map(|path| (path, String::new())));

@@ -1,7 +1,7 @@
 //! What the open notch contains, as a flat list the renderer draws and clicks are matched against.
 
 use crate::{
-    calendar, clocks,
+    business, calendar, clocks, convert,
     editor::Editor,
     links,
     media::{Command, Track},
@@ -38,6 +38,11 @@ pub enum Tab {
     Sounds,
     Message,
     Weather,
+    Transfer,
+    Convert,
+    Usage,
+    Visitors,
+    Revenue,
 }
 
 const TABS: [(Tab, &str); 6] = [
@@ -62,6 +67,11 @@ const TOOLS: &[(Tab, &str, &str)] = &[
     (Tab::Sounds, "\u{EC4F}", "Sounds"),
     (Tab::Message, icon::MESSAGE, "Message"),
     (Tab::Weather, "\u{E706}", "Weather"),
+    (Tab::Transfer, "\u{E8EA}", "Phone"),
+    (Tab::Convert, "\u{E91B}", "Pictures"),
+    (Tab::Usage, "\u{E943}", "AI usage"),
+    (Tab::Visitors, "\u{E774}", "Visitors"),
+    (Tab::Revenue, "\u{E8C7}", "Sales"),
 ];
 
 /// Glyphs in the Segoe MDL2 Assets font.
@@ -107,6 +117,11 @@ pub enum Action {
     ShowMessage,
     Lyrics,
     Weather(weather::Act),
+    /// Start or stop.
+    Transfer,
+    Convert(convert::Act),
+    Visitors(business::Act),
+    Revenue(business::Act),
     Copy(usize),
     ClearClipboard,
     Media(Command),
@@ -167,6 +182,8 @@ pub enum Look {
     GlyphOff,
     Emoji,
     EmojiSmall,
+    /// A square of cells for a camera to read, 1 for dark.
+    Code,
     /// A plain background.
     Card,
     /// A row filled up to this level, from 0 to 1.
@@ -286,9 +303,9 @@ pub fn items(view: &View) -> Vec<Item> {
         }
         Tab::Tools => {
             for (index, (tab, icon, name)) in TOOLS.iter().enumerate() {
-                let (left, top) = (16.0 + (index % 5) as f32 * 83.0, 48.0 + (index / 5) as f32 * 62.0);
-                list.push(button((left, top, left + 76.0, top + 56.0), Look::Tile, name, Action::Open(*tab)));
-                let area = (left, top + 4.0, left + 76.0, top + 32.0);
+                let (left, top) = (16.0 + (index % 5) as f32 * 83.0, 48.0 + (index / 5) as f32 * 47.0);
+                list.push(button((left, top, left + 76.0, top + 43.0), Look::Tile, name, Action::Open(*tab)));
+                let area = (left, top + 3.0, left + 76.0, top + 25.0);
                 list.push(Item { area, look: Look::Glyph, text: (*icon).into(), action: None });
             }
         }

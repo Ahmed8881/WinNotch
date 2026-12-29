@@ -14,6 +14,8 @@ use windows::{
     Win32::{Foundation::E_INVALIDARG, Networking::WinHttp::*},
 };
 
+use crate::business::{Range, Service};
+
 const LIMIT: usize = 4 << 20;
 
 /// What a download is for.
@@ -24,6 +26,7 @@ pub enum Topic {
     Rates,
     /// For the song with this title and artist.
     Lyrics(String, String),
+    Business(Service, Range),
 }
 
 pub struct Reply {
@@ -44,10 +47,11 @@ impl Net {
         Self { sender, replies, notify: Arc::new(notify) }
     }
 
-    pub fn get(&self, topic: Topic, url: String) {
+    /// `key` is sent as proof of who is asking.
+    pub fn get(&self, topic: Topic, url: String, key: Option<String>) {
         let (sender, notify) = (self.sender.clone(), self.notify.clone());
         thread::spawn(move || {
-            let text = download(&url).ok();
+            let text = download(&url, key.as_deref()).ok();
             if sender.send(Reply { topic, text }).is_ok() {
                 notify();
             }
@@ -73,7 +77,7 @@ impl Drop for Handle {
     }
 }
 
-fn download(url: &str) -> Result<String> {
+fn download(url: &str, key: Option<&str>) -> Result<String> {
     let bad = || Error::from(E_INVALIDARG);
     let (host, path) = url.strip_prefix("https://").and_then(|rest| rest.split_once('/')).ok_or_else(bad)?;
     unsafe {
@@ -98,7 +102,8 @@ fn download(url: &str) -> Result<String> {
         // The answer comes from the service that was named, or not at all.
         let never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes();
         WinHttpSetOption(Some(request.0), WINHTTP_OPTION_REDIRECT_POLICY, Some(&never))?;
-        WinHttpSendRequest(request.0, None, None, 0, 0, 0)?;
+        let headers = key.map(|key| format!("Authorization: Bearer {key}").encode_utf16().collect::<Vec<u16>>());
+        WinHttpSendRequest(request.0, headers.as_deref(), None, 0, 0, 0)?;
         WinHttpReceiveResponse(request.0, std::ptr::null_mut())?;
         let (mut status, mut size) = (0u32, size_of::<u32>() as u32);
         WinHttpQueryHeaders(
@@ -149,6 +154,6 @@ mod tests {
 
     #[test]
     fn only_https_is_downloaded() {
-        assert!(download("http://example.com/").is_err() && download("file:///c:/x").is_err());
+        assert!(download("http://example.com/", None).is_err() && download("file:///c:/x", None).is_err());
     }
 }

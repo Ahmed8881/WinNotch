@@ -32,6 +32,10 @@ is used here.
 - **Message:** shows your own text on the notch.
 - **Weather, currencies and song lyrics:** from open-meteo.com, exchangerate-api.com
   and lrclib.net. Nothing is sent until you use them; lyrics are off at first.
+- **Phone transfer:** scan a code to send files to and from a phone on the same network.
+- **Picture converter:** to JPG, PNG, PDF or ICO, smaller if you like.
+- **AI usage:** tokens used by Claude Code and Codex, counted from their logs on this PC.
+- **Visitors and sales:** from Plausible and Stripe with your own keys, kept encrypted.
 - **Alerts:** volume, charger and low battery, internet, Bluetooth devices and
   copied text. Each can be turned off.
 - **Win+Alt+N** or the tray icon opens it from anywhere, even when hidden.

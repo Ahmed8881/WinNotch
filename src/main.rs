@@ -3,9 +3,11 @@
 mod activity;
 mod autostart;
 mod battery;
+mod business;
 mod calendar;
 mod clipboard;
 mod clocks;
+mod convert;
 mod countdown;
 mod dates;
 mod editor;
@@ -21,6 +23,7 @@ mod notes;
 mod panel;
 mod render;
 mod screentime;
+mod secret;
 mod settings;
 mod shelf;
 mod signals;
@@ -28,14 +31,17 @@ mod sounds;
 mod store;
 mod system;
 mod timers;
+mod transfer;
 mod tray;
 mod units;
+mod usage;
 mod visibility;
 mod weather;
 
 use std::{
     cell::{Cell, RefCell},
-    sync::mpsc::Receiver,
+    path::PathBuf,
+    sync::mpsc::{channel, Receiver, Sender},
     time::Duration,
 };
 
@@ -69,8 +75,10 @@ use windows::{
 
 use activity::{Activities, Activity, Priority};
 use battery::{Battery, Change};
+use business::{Account, Service};
 use calendar::Calendar;
 use clocks::Clocks;
+use convert::Converter;
 use countdown::Countdown;
 use editor::{Editor, Step};
 use eyes::Eyes;
@@ -89,7 +97,9 @@ use shelf::Shelf;
 use signals::Signal;
 use sounds::Sounds;
 use timers::{Stopwatch, Water};
+use transfer::Transfer;
 use units::Units;
+use usage::{Summary, Usage};
 use visibility::{presence, Front, Presence};
 use weather::Weather;
 
@@ -98,6 +108,7 @@ const WM_MEDIA_CHANGED: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 const WM_SIGNAL: u32 = WM_APP + 3;
 const WM_NET: u32 = WM_APP + 4;
+const WM_WORK: u32 = WM_APP + 5;
 const HOTKEY: i32 = 1;
 const NOTICE: Duration = Duration::from_secs(2);
 const DEVICE: Duration = Duration::from_secs(4);
@@ -105,6 +116,12 @@ const ALERT: Duration = Duration::from_secs(10);
 const MENU_EYES: usize = 1;
 const MENU_QUIT: usize = 2;
 const MENU_OPEN: usize = 3;
+
+/// Finished on another thread.
+enum Work {
+    Converted(std::io::Result<PathBuf>),
+    Counted(Box<Usage>, Summary),
+}
 
 struct App {
     window: HWND,
@@ -139,6 +156,16 @@ struct App {
     net: Net,
     weather: Weather,
     lyrics: Lyrics,
+    work: (Sender<Work>, Receiver<Work>),
+    /// Files from the phone.
+    received: (Sender<PathBuf>, Receiver<PathBuf>),
+    transfer: Option<Transfer>,
+    converter: Converter,
+    /// Away on another thread while it counts.
+    usage: Option<Box<Usage>>,
+    used: Option<Summary>,
+    visitors: Account,
+    revenue: Account,
     /// Where the mouse button went down.
     pressed: Option<(f32, f32)>,
     /// The keyboard goes to the notch, which stays open meanwhile.
@@ -212,6 +239,14 @@ impl App {
             net: Net::new(notifier(window, WM_NET)),
             weather: Weather::load(),
             lyrics: Lyrics::default(),
+            work: channel(),
+            received: channel(),
+            transfer: None,
+            converter: Converter::default(),
+            usage: Some(Box::default()),
+            used: None,
+            visitors: Account::load(Service::Plausible),
+            revenue: Account::load(Service::Stripe),
             pressed: None,
             typing: false,
             typed_from: HWND::default(),
@@ -253,6 +288,7 @@ impl App {
                 let _ = MessageBeep(MB_ICONEXCLAMATION);
             }
         }
+        self.transfer.take_if(|transfer| transfer.idle_at() <= now);
         if self.water.due(now) {
             self.show("water", icon::WATER, "Drink water", Priority::Alert, Some(ALERT));
         }
@@ -304,7 +340,8 @@ impl App {
                 let left = system::clock().2 + (at - minute - 1).clamp(0, 60) as u64 * 60_000;
                 now + left
             });
-            let wakes = [self.countdown.ends_at(), self.water.next_wake(), self.save_at, reminder];
+            let idle = self.transfer.as_ref().map(Transfer::idle_at);
+            let wakes = [idle, self.countdown.ends_at(), self.water.next_wake(), self.save_at, reminder];
             self.sleep_until(wakes.into_iter().flatten().min(), now);
             return;
         }
@@ -341,6 +378,7 @@ impl App {
             self.water.next_wake(),
             measured,
             next_line.map(|left| now + left),
+            self.transfer.as_ref().map(Transfer::idle_at),
         ]);
         if self.tab == Tab::Timer && openness > 0.0 {
             wakes.push(self.stopwatch.next_wake(now));
@@ -379,6 +417,14 @@ impl App {
                 Tab::ScreenTime => self.screen_time.items(minute.div_euclid(24 * 60)),
                 Tab::Monitor => self.monitor.items(),
                 Tab::Weather => self.weather.items(self.typing),
+                Tab::Transfer => transfer::items(self.transfer.as_ref()),
+                Tab::Convert => self.converter.items(),
+                Tab::Usage => match &self.used {
+                    Some(used) => used.items(),
+                    None => vec![panel::label(110.0, 40.0, panel::Look::Muted, "Reading the logs")],
+                },
+                Tab::Visitors => self.visitors.items(self.typing),
+                Tab::Revenue => self.revenue.items(self.typing),
                 Tab::Sounds => self.sounds.items(),
                 Tab::Message => vec![
                     panel::field(92.0, 124.0, &self.message, self.typing, "Something to show on the notch"),
@@ -493,6 +539,8 @@ impl App {
                 match tab {
                     Tab::Calendar => self.calendar.show_today(system::local_minutes()),
                     Tab::Shelf => self.shelf.refresh(),
+                    Tab::Usage => self.count_usage(),
+                    Tab::Visitors | Tab::Revenue => self.ask_business(),
                     Tab::ScreenTime => self.count_screen_time(),
                     Tab::Weather => self.download(|app| app.weather.refresh(system::now())),
                     _ => {}
@@ -542,6 +590,23 @@ impl App {
             Action::Unit(act) => {
                 self.units.act(act);
                 self.download(|app| app.units.refresh(system::now()));
+            }
+            Action::Transfer => self.toggle_transfer(),
+            Action::Convert(act) => {
+                let pictures: Vec<_> = self.shelf.paths().filter(|path| convert::is_picture(path)).collect();
+                if let Some((picture, options)) = self.converter.act(act, &pictures) {
+                    self.work(move || Work::Converted(convert::convert(&picture, options)));
+                }
+            }
+            Action::Visitors(act) => {
+                let saved = self.visitors.act(act);
+                self.report_save(saved);
+                self.ask_business();
+            }
+            Action::Revenue(act) => {
+                let saved = self.revenue.act(act);
+                self.report_save(saved);
+                self.ask_business();
             }
             Action::Weather(weather::Act::Search) => self.download(|app| app.weather.search()),
             Action::Weather(act) => {
@@ -601,8 +666,12 @@ impl App {
         self.wake();
     }
 
-    fn dropped(&mut self, files: Vec<std::path::PathBuf>) {
+    fn dropped(&mut self, files: Vec<PathBuf>) {
         self.stop_typing();
+        if self.tab == Tab::Convert {
+            self.converter.picture = files.into_iter().next();
+            return self.wake();
+        }
         let saved = self.shelf.add(files);
         (self.tab, self.scroll) = (Tab::Shelf, 0);
         self.show("shelf", icon::PIN, "Kept", Priority::Notice, Some(NOTICE));
@@ -611,7 +680,7 @@ impl App {
     }
 
     /// The shelf file being pulled away, once the pointer has moved enough to mean it.
-    fn dragged(&mut self, at: (f32, f32)) -> Option<std::path::PathBuf> {
+    fn dragged(&mut self, at: (f32, f32)) -> Option<PathBuf> {
         let from = self.pressed?;
         if (at.0 - from.0).hypot(at.1 - from.1) < 6.0 {
             return None;
@@ -666,7 +735,7 @@ impl App {
 
     fn download(&mut self, wanted: impl FnOnce(&mut Self) -> Option<(Topic, String)>) {
         if let Some((topic, url)) = wanted(self) {
-            self.net.get(topic, url);
+            self.net.get(topic, url, None);
         }
     }
 
@@ -677,6 +746,12 @@ impl App {
                 Topic::Cities => self.weather.cities(text),
                 Topic::Weather => self.weather.forecast(text),
                 Topic::Rates => self.units.received(text),
+                Topic::Business(service, range) => {
+                    let account = if service == Service::Plausible { &mut self.visitors } else { &mut self.revenue };
+                    if let Some(next) = account.received(range, text, system::midnight()) {
+                        self.net.get(next.topic, next.url, Some(next.key));
+                    }
+                }
                 Topic::Lyrics(title, artist) => self.lyrics.received(title, artist, text),
             }
         }
@@ -780,6 +855,8 @@ impl App {
             Tab::Calendar => Some(&mut self.calendar.editor),
             Tab::Units => Some(&mut self.units.editor),
             Tab::Message => Some(&mut self.message),
+            Tab::Visitors if self.visitors.needs_login() => Some(&mut self.visitors.editor),
+            Tab::Revenue if self.revenue.needs_login() => Some(&mut self.revenue.editor),
             Tab::Weather if self.weather.choosing() => Some(&mut self.weather.editor),
             _ => None,
         }
@@ -876,6 +953,15 @@ impl App {
         if self.tab == Tab::Links {
             self.link(links::Act::Go);
         }
+        if matches!(self.tab, Tab::Visitors | Tab::Revenue) {
+            let account = if self.tab == Tab::Visitors { &mut self.visitors } else { &mut self.revenue };
+            let saved = account.submit();
+            if !account.needs_login() {
+                self.stop_typing();
+            }
+            self.report_save(saved);
+            self.ask_business();
+        }
         if self.tab == Tab::Weather {
             self.download(|app| app.weather.search());
         }
@@ -887,6 +973,71 @@ impl App {
             self.report_save(saved);
         }
         self.wake();
+    }
+
+    fn ask_business(&mut self) {
+        let account = if self.tab == Tab::Visitors { &mut self.visitors } else { &mut self.revenue };
+        if let Some(download) = account.refresh(system::now(), system::midnight()) {
+            self.net.get(download.topic, download.url, Some(download.key));
+        }
+    }
+
+    /// Runs something slow on another thread, and wakes the window when it is done.
+    fn work(&self, job: impl FnOnce() -> Work + Send + 'static) {
+        let (sender, notify) = (self.work.0.clone(), notifier(self.window, WM_WORK));
+        std::thread::spawn(move || {
+            if sender.send(job()).is_ok() {
+                notify();
+            }
+        });
+    }
+
+    fn count_usage(&mut self) {
+        let Some(home) = std::env::var_os("USERPROFILE") else { return };
+        if let Some(mut usage) = self.usage.take() {
+            self.work(move || {
+                let summary = usage.update(home.as_ref());
+                Work::Counted(usage, summary)
+            });
+        }
+    }
+
+    fn toggle_transfer(&mut self) {
+        if self.transfer.take().is_some() {
+            return;
+        }
+        let files = self.shelf.paths().map(Into::into).collect();
+        let folder = system::downloads().ok_or(std::io::ErrorKind::NotFound.into());
+        let started = folder
+            .and_then(|folder| Transfer::start(files, folder, self.received.0.clone(), notifier(self.window, WM_WORK)));
+        match started {
+            Ok(transfer) => self.transfer = Some(transfer),
+            Err(_) => self.show("transfer", icon::ALERT, "No network", Priority::Notice, Some(NOTICE)),
+        }
+    }
+
+    fn worked(&mut self) {
+        while let Ok(work) = self.work.1.try_recv() {
+            match work {
+                Work::Converted(made) => {
+                    self.converter.finished(&made);
+                    if let Ok(path) = made {
+                        self.keep(path, "Converted");
+                    }
+                }
+                Work::Counted(usage, summary) => (self.usage, self.used) = (Some(usage), Some(summary)),
+            }
+        }
+        while let Ok(path) = self.received.1.try_recv() {
+            self.keep(path, "From phone");
+        }
+        self.wake();
+    }
+
+    fn keep(&mut self, path: PathBuf, text: &str) {
+        let saved = self.shelf.add(vec![path]);
+        self.show("shelf", icon::PIN, text, Priority::Notice, Some(DEVICE));
+        self.report_save(saved);
     }
 
     fn show_message(&mut self) {
@@ -1084,6 +1235,7 @@ extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam
         WM_MEDIA_CHANGED => with_app(App::media_changed),
         WM_SIGNAL => with_app(App::signalled),
         WM_NET => with_app(App::downloaded),
+        WM_WORK => with_app(App::worked),
         WM_POWERBROADCAST => {
             power_broadcast(wparam, lparam);
             return LRESULT(1);

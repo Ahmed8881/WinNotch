@@ -5,6 +5,7 @@ edition = "2021"
 description = "A notch for Windows"
 
 [dependencies]
+qrcodegen = "1.8"
 serde_json = { version = "1", default-features = false, features = ["std"] }
 # The `implement` macro in `windows` needs it by name.
 windows-core = "0.61"
@@ -27,6 +28,7 @@ features = [
     "Win32_Graphics_DirectWrite",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_NetworkManagement_IpHelper",
@@ -34,6 +36,7 @@ features = [
     "Win32_Networking_WinHttp",
     "Win32_Networking_WinSock",
     "Win32_Security",
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",

@@ -194,7 +194,8 @@ impl Units {
             };
             let (columns, width) = if names.len() > 12 { (5, 78.0) } else { (4, 97.0) };
             let grid = names.iter().enumerate().map(|(index, name)| {
-                let (left, top) = (16.0 + (index % columns) as f32 * (width + 5.0), 48.0 + (index / columns) as f32 * 40.0);
+                let (left, top) =
+                    (16.0 + (index % columns) as f32 * (width + 5.0), 48.0 + (index / columns) as f32 * 40.0);
                 button((left, top, left + width, top + 34.0), Look::Button, name, Action::Unit(Act::Choose(index)))
             });
             return grid.collect();

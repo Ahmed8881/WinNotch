@@ -1,5 +1,7 @@
 //! Small questions for Windows.
 
+use std::path::PathBuf;
+
 use windows::{
     core::{w, Owned, HSTRING, PCWSTR, PWSTR},
     Win32::{
@@ -7,12 +9,13 @@ use windows::{
         Globalization::*,
         Graphics::Gdi::*,
         System::{
+            Com::CoTaskMemFree,
             SystemInformation::{GetLocalTime, GetSystemTimeAsFileTime, GetTickCount64},
             Threading::*,
         },
         UI::{
             Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
-            Shell::ShellExecuteW,
+            Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, ShellExecuteW, KF_FLAG_DEFAULT},
             WindowsAndMessaging::*,
         },
     },
@@ -49,6 +52,22 @@ pub fn clock() -> (String, String, u64) {
 pub fn file_time() -> i64 {
     let time = unsafe { GetSystemTimeAsFileTime() };
     (i64::from(time.dwHighDateTime) << 32) | i64::from(time.dwLowDateTime)
+}
+
+/// When today began here, in seconds since 1970.
+pub fn midnight() -> i64 {
+    let local = unsafe { GetLocalTime() };
+    let today = i64::from(local.wHour) * 3600 + i64::from(local.wMinute) * 60 + i64::from(local.wSecond);
+    file_time() / 10_000_000 - 11_644_473_600 - today
+}
+
+pub fn downloads() -> Option<PathBuf> {
+    unsafe {
+        let path = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
+        let folder = path.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(path.0.cast()));
+        folder
+    }
 }
 
 /// Local time in minutes since 1970.

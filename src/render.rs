@@ -271,7 +271,7 @@ impl Renderer {
                 return self.text(
                     &item.text,
                     &self.value_center,
-                    (area.0, top + 28.0, area.2, bottom - 4.0),
+                    (area.0, bottom - 21.0, area.2, bottom - 2.0),
                     WHITE,
                     alpha,
                 );
@@ -293,6 +293,7 @@ impl Renderer {
                 }
                 return;
             }
+            Look::Code => return self.code(&item.text, area, alpha),
             Look::Card => return self.fill(area, 8.0, BUTTON, alpha),
             Look::Emoji => return self.text(&item.text, &self.emoji, area, tint(accent), alpha),
             Look::EmojiSmall => return self.text(&item.text, &self.emoji_small, area, tint(accent), alpha),
@@ -307,6 +308,19 @@ impl Renderer {
             self.fill(area, 8.0, if hover { HOVER } else { back }, alpha);
         }
         self.text(&item.text, format, (area.0 + 8.0, top, area.2 - 8.0, bottom), color, alpha);
+    }
+
+    fn code(&self, cells: &str, (left, top, right, _): Area, alpha: f32) {
+        let side = cells.len().isqrt();
+        // Whole pixels, or the cells would blur into each other. Cameras need the light border.
+        let cell = ((right - left) * self.scale / (side + 4) as f32).floor() / self.scale;
+        let whole = |at: f32| (at * self.scale).round() / self.scale;
+        let (left, top, size) = (whole(left), whole(top), cell * (side + 4) as f32);
+        self.fill((left, top, left + size, top + size), 0.0, WHITE, alpha);
+        for (index, _) in cells.bytes().enumerate().filter(|(_, cell)| *cell == b'1') {
+            let (x, y) = (left + cell * (index % side + 2) as f32, top + cell * (index / side + 2) as f32);
+            self.fill((x, y, x + cell, y + cell), 0.0, BLACK, alpha);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
