@@ -47,7 +47,7 @@ struct Report {
 
 pub struct Weather {
     place: Option<Place>,
-    fahrenheit: bool,
+    pub fahrenheit: bool,
     pub editor: Editor,
     found: Vec<Place>,
     report: Option<Report>,
@@ -105,6 +105,11 @@ impl Weather {
             }
             Act::Choose(_) | Act::Search => return Ok(()),
         }
+        self.save()
+    }
+
+    pub fn set_fahrenheit(&mut self, on: bool) -> io::Result<()> {
+        self.fahrenheit = on;
         self.save()
     }
 
