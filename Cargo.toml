@@ -7,6 +7,8 @@ description = "A notch for Windows"
 [dependencies]
 # The `implement` macro in `windows` needs it by name.
 windows-core = "0.61"
+# Points, as Direct2D wants them.
+windows-numerics = "0.2"
 
 [dependencies.windows]
 version = "0.61"

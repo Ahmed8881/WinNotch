@@ -1,7 +1,7 @@
 //! Small questions for Windows.
 
 use windows::{
-    core::{Owned, PCWSTR, PWSTR},
+    core::{Owned, HSTRING, PCWSTR, PWSTR},
     Win32::{
         Foundation::*,
         Globalization::*,
@@ -10,7 +10,7 @@ use windows::{
             SystemInformation::{GetLocalTime, GetTickCount64},
             Threading::*,
         },
-        UI::WindowsAndMessaging::*,
+        UI::{Shell::ShellExecuteW, WindowsAndMessaging::*},
     },
 };
 
@@ -44,6 +44,13 @@ pub fn clock() -> (String, String, u64) {
 /// `length` counts the closing zero, and is 0 when the call failed.
 fn text(buffer: &[u16], length: i32) -> String {
     String::from_utf16_lossy(&buffer[..(length - 1).max(0) as usize])
+}
+
+/// Opens a web address or a file the way double-clicking it would.
+pub fn open(target: &str) {
+    unsafe {
+        ShellExecuteW(None, PCWSTR::null(), &HSTRING::from(target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    }
 }
 
 pub fn pointer() -> Option<POINT> {

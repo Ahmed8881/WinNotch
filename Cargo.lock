@@ -154,4 +154,5 @@ version = "0.2.0"
 dependencies = [
  "windows",
  "windows-core",
+ "windows-numerics",
 ]

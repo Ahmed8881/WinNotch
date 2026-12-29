@@ -5,14 +5,18 @@ mod autostart;
 mod battery;
 mod clipboard;
 mod countdown;
+mod editor;
 mod eyes;
 mod led;
+mod links;
 mod media;
 mod notch;
+mod notes;
 mod panel;
 mod render;
 mod settings;
 mod signals;
+mod store;
 mod system;
 mod tray;
 mod visibility;
@@ -42,6 +46,7 @@ use windows::{
             HiDpi::*,
             Input::KeyboardAndMouse::{
                 RegisterHotKey, TrackMouseEvent, MOD_ALT, MOD_NOREPEAT, MOD_WIN, TME_LEAVE, TRACKMOUSEEVENT,
+                VIRTUAL_KEY, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_UP,
             },
             WindowsAndMessaging::*,
         },
@@ -51,9 +56,12 @@ use windows::{
 use activity::{Activities, Activity, Priority};
 use battery::{Battery, Change};
 use countdown::Countdown;
+use editor::{Editor, Step};
 use eyes::Eyes;
+use links::Links;
 use media::{Media, Track};
 use notch::{Notch, Phase};
+use notes::Notes;
 use panel::{icon, Action, Setting, Tab, View};
 use render::{Frame, Renderer};
 use settings::{Alert, Choice, Settings};
@@ -86,6 +94,14 @@ struct App {
     media: Media,
     track: Option<Track>,
     clips: clipboard::History,
+    notes: Notes,
+    links: Links,
+    /// The keyboard goes to the notch, which stays open meanwhile.
+    typing: bool,
+    /// Had the keyboard before.
+    typed_from: HWND,
+    /// When to save what was typed.
+    save_at: Option<u64>,
     tab: Tab,
     scroll: usize,
     pointer: (f32, f32),
@@ -134,6 +150,11 @@ impl App {
             media: Media::start(notifier(window, WM_MEDIA_CHANGED)),
             track: None,
             clips: clipboard::History::default(),
+            notes: Notes::load(),
+            links: Links::load(),
+            typing: false,
+            typed_from: HWND::default(),
+            save_at: None,
             tab: Tab::Home,
             scroll: 0,
             pointer: (0.0, 0.0),
@@ -165,9 +186,12 @@ impl App {
         // Something short-lived, unlike a running timer or a playing song.
         let event = self.activities.current(now).is_some_and(|activity| activity.expires.is_some());
         let small = presence != Presence::Full && !(event && presence != Presence::Gone);
-        let visible = self.screen_on && (self.summoned || !small || presence == Presence::Small);
+        let visible = self.screen_on && (self.summoned || self.typing || !small || presence == Presence::Small);
+        if self.save_at.is_some_and(|at| at <= now) {
+            self.save_typed();
+        }
         self.notch.hover_delay = if self.summoned { Some(0) } else { self.settings.hover.delay() };
-        let inside = self.inside || self.summoned;
+        let inside = self.inside || self.summoned || self.typing;
         // Closes smoothly before it goes away.
         let busy = matches!(self.notch.phase(), Phase::Opening | Phase::Open | Phase::Closing);
         self.notch.update(inside, visible || busy && self.screen_on, now);
@@ -181,7 +205,7 @@ impl App {
                 }
             }
             // A timer still has to go off while the notch is out of sight.
-            self.sleep_until(self.countdown.ends_at(), now);
+            self.sleep_until([self.countdown.ends_at(), self.save_at].into_iter().flatten().min(), now);
             return;
         }
 
@@ -197,7 +221,7 @@ impl App {
         };
         let openness = self.notch.openness(now);
         let mut wakes = vec![self.notch.next_wake(now), self.countdown.next_wake(now), self.activities.next_wake()];
-        wakes.push(Some(now + until_minute));
+        wakes.extend([Some(now + until_minute), self.save_at]);
         // The thin bar has no room for them until it has grown.
         let eyes = (self.settings.eyes && (!small || openness > 0.5)).then(|| {
             let pose = self.eyes.update(self.pointer_from_center(openness, small), now);
@@ -206,7 +230,7 @@ impl App {
         });
         let settings = if self.tab == Tab::Settings { self.setting_rows() } else { Vec::new() };
         let items = if openness > 0.0 {
-            panel::items(&View {
+            let mut items = panel::items(&View {
                 tab: self.tab,
                 eyes: self.settings.eyes,
                 time: &time,
@@ -216,7 +240,13 @@ impl App {
                 clips: self.clips.items(),
                 settings: &settings,
                 scroll: self.scroll,
-            })
+            });
+            items.extend(match self.tab {
+                Tab::Notes => self.notes.items(self.scroll, self.typing),
+                Tab::Links => self.links.items(self.scroll, self.typing),
+                _ => Vec::new(),
+            });
+            items
         } else {
             Vec::new()
         };
@@ -316,7 +346,30 @@ impl App {
         });
         let Some(action) = action else { return };
         match action {
-            Action::Open(tab) => (self.tab, self.scroll) = (tab, 0),
+            Action::Open(tab) => {
+                self.stop_typing();
+                (self.tab, self.scroll) = (tab, 0);
+            }
+            Action::Type => {
+                self.start_typing();
+                let at = self
+                    .shown
+                    .as_ref()
+                    .and_then(|frame| self.renderer.caret_at(&frame.items[panel::hit(&frame.items, at)?], at));
+                if let (Some(at), Some(editor)) = (at, self.editor()) {
+                    editor.set_caret(at);
+                }
+            }
+            Action::Note(act) => {
+                let saved = self.notes.act(act);
+                self.report_save(saved);
+                match act {
+                    notes::Act::New | notes::Act::Open(_) => self.start_typing(),
+                    _ if !self.notes.is_open() => self.stop_typing(),
+                    _ => {}
+                }
+            }
+            Action::Link(act) => self.link(act),
             Action::StartTimer(minutes) => self.countdown.start(minutes, system::now()),
             Action::CancelTimer => self.countdown.cancel(),
             Action::Media(command) => self.media.send(command),
@@ -340,6 +393,8 @@ impl App {
         let last = match self.tab {
             Tab::Clipboard => self.clips.items().len().saturating_sub(panel::ROWS),
             Tab::Settings => self.setting_rows().len().saturating_sub(panel::TALL_ROWS),
+            Tab::Notes if !self.notes.is_open() => self.notes.len().saturating_sub(panel::ROWS),
+            Tab::Links => self.links.len().saturating_sub(links::ROWS),
             _ => 0,
         };
         self.scroll = if up { self.scroll.saturating_sub(1) } else { (self.scroll + 1).min(last) };
@@ -451,6 +506,120 @@ impl App {
     fn summon(&mut self) {
         self.summoned = !self.summoned;
         self.wake();
+    }
+
+    /// What the keyboard writes into on this page.
+    fn editor(&mut self) -> Option<&mut Editor> {
+        match self.tab {
+            Tab::Notes if self.notes.is_open() => Some(&mut self.notes.editor),
+            Tab::Links => Some(&mut self.links.editor),
+            _ => None,
+        }
+    }
+
+    fn start_typing(&mut self) {
+        if !self.typing {
+            unsafe {
+                self.typed_from = GetForegroundWindow();
+                self.typing = SetForegroundWindow(self.window).as_bool();
+            }
+        }
+    }
+
+    fn stop_typing(&mut self) {
+        if self.typing {
+            self.typing = false;
+            self.save_typed();
+            // The keyboard goes back to where it was.
+            unsafe {
+                let _ = SetForegroundWindow(self.typed_from);
+            }
+        }
+    }
+
+    /// The user went to another window.
+    fn focus_lost(&mut self) {
+        if self.typing {
+            self.typing = false;
+            self.save_typed();
+            self.wake();
+        }
+    }
+
+    fn save_typed(&mut self) {
+        if self.save_at.take().is_some() && self.notes.is_open() {
+            let saved = self.notes.save();
+            self.report_save(saved);
+        }
+    }
+
+    fn report_save(&mut self, saved: std::io::Result<()>) {
+        if saved.is_err() {
+            self.show("save", icon::ALERT, "Could not save", Priority::Alert, Some(ALERT));
+        }
+    }
+
+    fn typed(&mut self, unit: u16) {
+        const PASTE: u16 = 0x16;
+        const COPY: u16 = 0x03;
+        let window = self.window;
+        let Some(editor) = self.editor() else { return };
+        match unit {
+            8 => editor.backspace(),
+            PASTE => editor.insert(&clipboard::read(window).unwrap_or_default()),
+            COPY => {
+                let _ = clipboard::write(window, editor.text());
+            }
+            13 if editor.has_lines() => editor.insert("\n"),
+            13 => return self.enter(),
+            27 => {
+                self.stop_typing();
+                return self.wake();
+            }
+            0..=31 | 127 => return,
+            unit => editor.typed(unit),
+        }
+        self.edited();
+    }
+
+    fn key(&mut self, key: VIRTUAL_KEY) {
+        let Some(editor) = self.editor() else { return };
+        match key {
+            VK_LEFT => editor.step(Step::Left),
+            VK_RIGHT => editor.step(Step::Right),
+            VK_UP => editor.step(Step::Up),
+            VK_DOWN => editor.step(Step::Down),
+            VK_HOME => editor.step(Step::Home),
+            VK_END => editor.step(Step::End),
+            VK_DELETE => editor.delete(),
+            _ => return,
+        }
+        self.edited();
+    }
+
+    fn edited(&mut self) {
+        if self.tab == Tab::Notes && self.save_at.is_none() {
+            self.save_at = Some(system::now() + 1000);
+        }
+        self.wake();
+    }
+
+    fn enter(&mut self) {
+        if self.tab == Tab::Links {
+            self.link(links::Act::Go);
+        }
+        self.wake();
+    }
+
+    fn link(&mut self, act: links::Act) {
+        match self.links.act(act) {
+            Ok(None) => {}
+            Ok(Some(address)) => {
+                self.stop_typing();
+                system::open(&address);
+            }
+            Err(error) => self.report_save(Err(error)),
+        }
     }
 
     fn setting_rows(&self) -> Vec<(Setting, String, &'static str)> {
@@ -578,6 +747,9 @@ extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam
         WM_DISPLAYCHANGE | WM_DPICHANGED => with_app(App::display_changed),
         WM_TIMECHANGE => with_app(App::wake),
         WM_RBUTTONUP => show_menu(window),
+        WM_CHAR => with_app(|app| app.typed(wparam.0 as u16)),
+        WM_KEYDOWN => with_app(|app| app.key(VIRTUAL_KEY(wparam.0 as u16))),
+        WM_ACTIVATE if wparam.0 as u16 == WA_INACTIVE as u16 => with_app(App::focus_lost),
         WM_HOTKEY => with_app(App::summon),
         WM_TRAY => match lparam.0 as u32 {
             WM_LBUTTONUP => with_app(App::summon),
@@ -585,6 +757,7 @@ extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam
             _ => {}
         },
         WM_DESTROY => unsafe {
+            with_app(App::save_typed);
             let _ = RemoveClipboardFormatListener(window);
             tray::remove(window);
             PostQuitMessage(0);

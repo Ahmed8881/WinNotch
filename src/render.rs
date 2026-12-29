@@ -60,8 +60,12 @@ pub struct Renderer {
     small: IDWriteTextFormat,
     row: IDWriteTextFormat,
     value: IDWriteTextFormat,
+    value_center: IDWriteTextFormat,
+    large_icon: IDWriteTextFormat,
     large: IDWriteTextFormat,
     icon: IDWriteTextFormat,
+    edit: IDWriteTextFormat,
+    write: IDWriteFactory,
     surface: Surface,
     scale: f32,
 }
@@ -88,14 +92,22 @@ impl Renderer {
             row.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
             let value = text_format(&write, w!("Segoe UI"), 13.0)?;
             value.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
+            let edit = text_format(&write, w!("Segoe UI"), 14.0)?;
+            edit.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+            edit.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+            edit.SetTrimming(&DWRITE_TRIMMING::default(), None)?;
             Ok(Self {
                 target,
                 brush,
                 small: text_format(&write, w!("Segoe UI"), 14.0)?,
                 row,
                 value,
+                value_center: text_format(&write, w!("Segoe UI"), 12.0)?,
+                large_icon: text_format(&write, w!("Segoe MDL2 Assets"), 18.0)?,
                 large: text_format(&write, w!("Segoe UI"), 34.0)?,
                 icon: text_format(&write, w!("Segoe MDL2 Assets"), 14.0)?,
+                edit,
+                write,
                 surface,
                 scale,
             })
@@ -219,11 +231,77 @@ impl Renderer {
             Look::IconOn => (&self.icon, tint(accent), Some(BUTTON)),
             Look::Row => (&self.row, WHITE, Some(BUTTON)),
             Look::Value => (&self.value, GREY, None),
+            Look::RowIcon => {
+                return self.text(&item.text, &self.icon, (area.2 - 32.0, top, area.2, bottom), GREY, alpha)
+            }
+            Look::Tile => {
+                self.fill(area, 10.0, if hover { HOVER } else { BUTTON }, alpha);
+                return self.text(
+                    &item.text,
+                    &self.value_center,
+                    (area.0, top + 28.0, area.2, bottom - 4.0),
+                    WHITE,
+                    alpha,
+                );
+            }
+            Look::Glyph => (&self.large_icon, tint(accent), None),
+            Look::Field { lines, caret } => return self.field(&item.text, area, lines, caret, WHITE, hover, alpha),
+            Look::Hint { lines, caret } => {
+                return self.field(&item.text, area, lines, caret.then_some(0), GREY, hover, alpha)
+            }
         };
         if let Some(back) = back {
             self.fill(area, 8.0, if hover { HOVER } else { back }, alpha);
         }
         self.text(&item.text, format, (area.0 + 8.0, top, area.2 - 8.0, bottom), color, alpha);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn field(
+        &self,
+        text: &str,
+        area: Area,
+        lines: bool,
+        caret: Option<u32>,
+        color: D2D1_COLOR_F,
+        hover: bool,
+        alpha: f32,
+    ) {
+        self.fill(area, 8.0, if hover && caret.is_none() { HOVER } else { BUTTON }, alpha);
+        let Ok((layout, x, y)) = self.field_layout(text, area, lines, caret.unwrap_or(0)) else { return };
+        let (left, top, right, bottom) = field_inside(area);
+        unsafe {
+            self.target
+                .PushAxisAlignedClip(&D2D_RECT_F { left, top, right, bottom }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            self.brush.SetColor(&D2D1_COLOR_F { a: alpha, ..color });
+            self.target.DrawTextLayout(point(x, y), &layout, &self.brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            if let Some((at_x, at_y, height)) = caret.and_then(|caret| caret_place(&layout, caret)) {
+                self.fill((x + at_x, y + at_y, x + at_x + 1.5, y + at_y + height), 0.0, WHITE, alpha);
+            }
+            self.target.PopAxisAlignedClip();
+        }
+    }
+
+    /// The text, and where it starts once scrolled so the caret is in view.
+    fn field_layout(&self, text: &str, area: Area, lines: bool, caret: u32) -> Result<(IDWriteTextLayout, f32, f32)> {
+        let (left, top, right, bottom) = field_inside(area);
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let layout = unsafe { self.write.CreateTextLayout(&units, &self.edit, right - left, bottom - top)? };
+        if lines {
+            unsafe { layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)? };
+        }
+        let (x, y, height) = caret_place(&layout, caret).unwrap_or_default();
+        Ok((layout, left - (x + 2.0 - (right - left)).max(0.0), top - (y + height - (bottom - top)).max(0.0)))
+    }
+
+    /// Which unit of a field was clicked. `at` is measured on the open notch.
+    pub fn caret_at(&self, item: &Item, at: (f32, f32)) -> Option<u32> {
+        let Look::Field { lines, caret } = item.look else { return None };
+        let (layout, x, y) = self.field_layout(&item.text, item.area, lines, caret.unwrap_or(0)).ok()?;
+        let (mut after, mut inside) = Default::default();
+        let mut hit = DWRITE_HIT_TEST_METRICS::default();
+        unsafe { layout.HitTestPoint(at.0 - x, at.1 - y, &mut after, &mut inside, &mut hit).ok()? };
+        Some(hit.textPosition + if after.as_bool() { hit.length } else { 0 })
     }
 
     fn fill(&self, (left, top, right, bottom): Area, radius: f32, color: D2D1_COLOR_F, alpha: f32) {
@@ -334,6 +412,22 @@ fn text_format(factory: &IDWriteFactory, font: PCWSTR, size: f32) -> Result<IDWr
 
 const fn rgb(r: u8, g: u8, b: u8) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 }
+}
+
+/// The part of a field that holds text.
+fn field_inside((left, top, right, bottom): Area) -> Area {
+    (left + 10.0, top + 6.0, right - 10.0, bottom - 6.0)
+}
+
+fn caret_place(layout: &IDWriteTextLayout, caret: u32) -> Option<(f32, f32, f32)> {
+    let (mut x, mut y) = (0.0, 0.0);
+    let mut hit = DWRITE_HIT_TEST_METRICS::default();
+    unsafe { layout.HitTestTextPosition(caret, false, &mut x, &mut y, &mut hit).ok()? };
+    Some((x, y, hit.height))
+}
+
+fn point(x: f32, y: f32) -> windows_numerics::Vector2 {
+    windows_numerics::Vector2 { X: x, Y: y }
 }
 
 fn tint([r, g, b]: led::Color) -> D2D1_COLOR_F {

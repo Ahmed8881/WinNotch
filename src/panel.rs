@@ -1,7 +1,10 @@
 //! What the open notch contains, as a flat list the renderer draws and clicks are matched against.
 
 use crate::{
+    editor::Editor,
+    links,
     media::{Command, Track},
+    notes,
     settings::Alert,
 };
 
@@ -20,16 +23,23 @@ pub enum Tab {
     Media,
     Timer,
     Clipboard,
+    Tools,
     Settings,
+    Notes,
+    Links,
 }
 
-const TABS: [(Tab, &str); 5] = [
+const TABS: [(Tab, &str); 6] = [
     (Tab::Home, "\u{E80F}"),
     (Tab::Media, icon::MEDIA),
     (Tab::Timer, icon::TIMER),
     (Tab::Clipboard, icon::COPY),
+    (Tab::Tools, "\u{E71D}"),
     (Tab::Settings, "\u{E713}"),
 ];
+
+/// Everything reached from the tools page.
+const TOOLS: &[(Tab, &str, &str)] = &[(Tab::Notes, "\u{E70B}", "Notes"), (Tab::Links, "\u{E71B}", "Links")];
 
 /// Glyphs in the Segoe MDL2 Assets font.
 pub mod icon {
@@ -40,6 +50,8 @@ pub mod icon {
     pub const PLAY: &str = "\u{E768}";
     pub const PAUSE: &str = "\u{E769}";
     pub const NEXT: &str = "\u{E893}";
+    pub const PIN: &str = "\u{E718}";
+    pub const CLOSE: &str = "\u{E711}";
     pub const ALERT: &str = "\u{E7BA}";
     pub const VOLUME: &str = "\u{E767}";
     pub const MUTED: &str = "\u{E74F}";
@@ -60,6 +72,10 @@ pub enum Action {
     ClearClipboard,
     Media(Command),
     Change(Setting),
+    /// Start typing in the field.
+    Type,
+    Note(notes::Act),
+    Link(links::Act),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,6 +103,21 @@ pub enum Look {
     Row,
     /// The current value, at the right of a row.
     Value,
+    /// An icon at the right of a row.
+    RowIcon,
+    /// A large button with room for a glyph above its name.
+    Tile,
+    Glyph,
+    /// Text being edited, with the caret before this unit while typing.
+    Field {
+        lines: bool,
+        caret: Option<u32>,
+    },
+    /// What a field is for, until something is typed.
+    Hint {
+        lines: bool,
+        caret: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -113,7 +144,8 @@ pub struct View<'a> {
 pub fn items(view: &View) -> Vec<Item> {
     let mut list = Vec::new();
     for (area, (tab, icon)) in row(TABS.len(), 36.0, 8.0, 30.0).zip(TABS) {
-        let look = if tab == view.tab { Look::IconOn } else { Look::Icon };
+        let inside = tab == Tab::Tools && TOOLS.iter().any(|(tool, ..)| *tool == view.tab);
+        let look = if tab == view.tab || inside { Look::IconOn } else { Look::Icon };
         list.push(button(area, look, icon, Action::Open(tab)));
     }
     match view.tab {
@@ -149,10 +181,7 @@ pub fn items(view: &View) -> Vec<Item> {
         }
         Tab::Clipboard => {
             for (row, (index, text)) in view.clips.iter().enumerate().skip(view.scroll).take(ROWS).enumerate() {
-                // Only the start is ever visible.
-                let line: String =
-                    text.split_whitespace().flat_map(|word| [word, " "]).flat_map(str::chars).take(80).collect();
-                list.push(button(row_area(row), Look::Row, line.trim_end(), Action::Copy(index)));
+                list.push(button(row_area(row), Look::Row, &first_line(text), Action::Copy(index)));
             }
             list.push(button(
                 (WIDTH - 86.0, 196.0, WIDTH - 16.0, 226.0),
@@ -168,11 +197,38 @@ pub fn items(view: &View) -> Vec<Item> {
                 list.push(Item { area, look: Look::Value, text: (*value).into(), action: None });
             }
         }
+        Tab::Tools => {
+            for (index, (tab, icon, name)) in TOOLS.iter().enumerate() {
+                let (left, top) = (16.0 + (index % 4) as f32 * 103.0, 48.0 + (index / 4) as f32 * 62.0);
+                list.push(button((left, top, left + 97.0, top + 56.0), Look::Tile, name, Action::Open(*tab)));
+                let area = (left, top + 4.0, left + 97.0, top + 32.0);
+                list.push(Item { area, look: Look::Glyph, text: (*icon).into(), action: None });
+            }
+        }
+        // Drawn by the tool itself.
+        Tab::Notes | Tab::Links => {}
     }
     list
 }
 
-fn row_area(row: usize) -> Area {
+pub fn field(top: f32, bottom: f32, editor: &Editor, typing: bool, hint: &str) -> Item {
+    let lines = editor.has_lines();
+    let (look, text) = if editor.text().is_empty() {
+        (Look::Hint { lines, caret: typing }, hint)
+    } else {
+        (Look::Field { lines, caret: typing.then(|| editor.caret()) }, editor.text())
+    };
+    button((16.0, top, WIDTH - 16.0, bottom), look, text, Action::Type)
+}
+
+/// Enough of the text to fill a row.
+pub fn first_line(text: &str) -> String {
+    let words = text.split_whitespace().flat_map(|word| [word, " "]);
+    let line: String = words.flat_map(str::chars).take(80).collect();
+    line.trim_end().into()
+}
+
+pub fn row_area(row: usize) -> Area {
     let top = 48.0 + row as f32 * 36.0;
     (16.0, top, WIDTH - 16.0, top + 32.0)
 }
@@ -195,11 +251,11 @@ fn row(count: usize, width: f32, top: f32, height: f32) -> impl Iterator<Item = 
     })
 }
 
-fn label(top: f32, height: f32, look: Look, text: &str) -> Item {
+pub fn label(top: f32, height: f32, look: Look, text: &str) -> Item {
     Item { area: (20.0, top, WIDTH - 20.0, top + height), look, text: text.into(), action: None }
 }
 
-fn button(area: Area, look: Look, text: &str, action: Action) -> Item {
+pub fn button(area: Area, look: Look, text: &str, action: Action) -> Item {
     Item { area, look, text: text.into(), action: Some(action) }
 }
 
