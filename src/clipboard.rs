@@ -18,24 +18,56 @@ pub const LIMIT: usize = 20;
 const MAX_BYTES: usize = 512 * 1024;
 
 #[derive(Default)]
-pub struct History(Vec<String>);
+pub struct History {
+    /// Pinned ones first.
+    list: Vec<String>,
+    pinned: usize,
+}
 
 impl History {
     pub fn add(&mut self, text: String) {
-        if text.trim().is_empty() {
+        if text.trim().is_empty() || self.list[..self.pinned].contains(&text) {
             return;
         }
-        self.0.retain(|old| *old != text);
-        self.0.insert(0, text);
-        self.0.truncate(LIMIT);
+        self.list.retain(|old| *old != text);
+        self.list.insert(self.pinned, text);
+        self.list.truncate(LIMIT);
     }
 
     pub fn items(&self) -> &[String] {
-        &self.0
+        &self.list
     }
 
+    pub fn pinned(&self) -> usize {
+        self.pinned
+    }
+
+    /// Pinned texts stay on top, and are not forgotten with the others.
+    pub fn pin(&mut self, index: usize) {
+        if index >= self.list.len() {
+            return;
+        }
+        let text = self.list.remove(index);
+        if index < self.pinned {
+            self.pinned -= 1;
+            self.list.insert(self.pinned, text);
+        } else {
+            self.list.insert(self.pinned, text);
+            // One place always stays free for what is copied next.
+            self.pinned = (self.pinned + 1).min(LIMIT - 1);
+        }
+    }
+
+    /// Without the pinned ones, unless nothing else is left.
     pub fn clear(&mut self) {
-        self.0.clear();
+        if self.list.len() == self.pinned {
+            self.pinned = 0;
+        }
+        self.list.truncate(self.pinned);
+    }
+
+    pub fn clear_all(&mut self) {
+        *self = Self::default();
     }
 }
 
@@ -159,5 +191,23 @@ mod tests {
         }
         assert_eq!(history.items().len(), LIMIT);
         assert!(!history.items().contains(&"0".to_string()));
+    }
+
+    #[test]
+    fn pinned_texts_stay() {
+        let mut history = History::default();
+        for text in ["a", "b", "c"] {
+            history.add(text.into());
+        }
+        history.pin(2);
+        history.add("d".into());
+        history.add("a".into());
+        assert_eq!((history.items(), history.pinned()), (&["a", "d", "c", "b"].map(String::from)[..], 1));
+        history.clear();
+        assert_eq!(history.items(), ["a"]);
+        history.pin(0);
+        assert_eq!(history.pinned(), 0);
+        history.clear();
+        assert!(history.items().is_empty());
     }
 }
