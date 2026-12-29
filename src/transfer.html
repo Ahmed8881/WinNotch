@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WinNotch</title>
+<style>
+  :root { color-scheme: dark }
+  body { font: 17px/1.5 system-ui, sans-serif; background: #000; color: #fff; max-width: 32rem; margin: 0 auto; padding: 1.5rem }
+  h1 { font-size: 1.4rem } h2 { font-size: 1rem; color: #aaafb9; margin-top: 2rem }
+  label, a { display: block; padding: 1rem; margin: .5rem 0; border-radius: .75rem; background: #26262a; color: #fff; text-decoration: none; overflow-wrap: anywhere }
+  label { background: #5adcff; color: #000; text-align: center; font-weight: 600 }
+  input { position: absolute; opacity: 0 }
+  input:focus-visible + span, a:focus-visible { outline: 3px solid #fff; outline-offset: 4px }
+</style>
+<h1>WinNotch</h1>
+<label><input type="file" multiple id="pick"><span>Send files to the PC</span></label>
+<div id="log" role="status"></div>
+<h2>From the PC</h2>
+{files}
+<p>Put files on the shelf before you start to see them here.</p>
+<script>
+  pick.onchange = async () => {
+    for (const file of pick.files) {
+      const line = log.appendChild(document.createElement('p'));
+      line.textContent = 'Sending ' + file.name;
+      try {
+        const answer = await fetch('put/' + encodeURIComponent(file.name), { method: 'PUT', body: file });
+        line.textContent = (answer.ok ? 'Sent ' : 'Could not send ') + file.name;
+      } catch { line.textContent = 'Could not send ' + file.name; }
+    }
+    pick.value = '';
+  };
+</script>
+</html>
