@@ -1,0 +1,12 @@
+name: Something is wrong
+description: Tell us what happened
+labels: [bug]
+body:
+  - type: textarea
+    attributes: { label: What happened, description: And what did you expect instead? }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: How to make it happen again }
+  - type: input
+    attributes: { label: WinNotch and Windows version, placeholder: "WinNotch 1.0.0, Windows 11 24H2" }
+    validations: { required: true }

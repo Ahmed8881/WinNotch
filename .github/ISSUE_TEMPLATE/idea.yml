@@ -1,0 +1,7 @@
+name: Idea
+description: Suggest a tool, theme, pet or change
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes: { label: What would you like, description: What would it help you do? }
+    validations: { required: true }
