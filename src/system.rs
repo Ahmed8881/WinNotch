@@ -22,7 +22,14 @@ pub fn clock() -> (String, String, u64) {
         let local = GetLocalTime();
         let length = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&local), PCWSTR::null(), Some(&mut buffer));
         let time = text(&buffer, length);
-        let length = GetDateFormatEx(PCWSTR::null(), DATE_LONGDATE, Some(&local), PCWSTR::null(), Some(&mut buffer), PCWSTR::null());
+        let length = GetDateFormatEx(
+            PCWSTR::null(),
+            DATE_LONGDATE,
+            Some(&local),
+            PCWSTR::null(),
+            Some(&mut buffer),
+            PCWSTR::null(),
+        );
         let date = text(&buffer, length);
         let left = 60_000 - u64::from(local.wSecond) * 1000 - u64::from(local.wMilliseconds).min(999);
         (time, date, left)

@@ -8,7 +8,8 @@ const BLINK_MS: u64 = 160;
 const FOLLOW_MS: f32 = 110.0;
 /// Pointer distance, in pixels at 100% scale, where the eyes are fully turned.
 const REACH: f32 = 500.0;
-const SETTLED: f32 = 0.01;
+/// Smaller turns than this are under a fifth of a pixel at rest.
+const SETTLED: f32 = 0.03;
 
 /// What to draw. `x` and `y` run from -1 to 1; `lid` from 0 (open) to 1 (shut).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -97,7 +98,11 @@ fn turn(distance: f32) -> f32 {
 /// Lands exactly on the target when close, so drawing can stop.
 fn approach(from: f32, to: f32, step: f32) -> f32 {
     let next = from + (to - from) * step;
-    if (to - next).abs() < SETTLED { to } else { next }
+    if (to - next).abs() < SETTLED {
+        to
+    } else {
+        next
+    }
 }
 
 #[cfg(test)]
