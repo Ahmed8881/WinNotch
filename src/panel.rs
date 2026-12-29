@@ -9,7 +9,7 @@ use crate::{
     links,
     media::{Command, Track},
     notes,
-    settings::{Page, Setting},
+    settings::{Accent, EyeStyle, Kind, Page, Setting, Shape, Theme, Visibility},
     shelf, units, weather,
 };
 
@@ -135,7 +135,11 @@ pub enum Action {
     AllSettings,
     /// In the settings window.
     Page(Page),
-    Scroll(bool),
+    /// One of the values of a setting.
+    Choose(Setting, usize),
+    Find,
+    Minimize,
+    Close,
     Visit(&'static str),
     /// Start typing in the field.
     Type,
@@ -157,6 +161,14 @@ pub struct Row {
     /// Shown instead of the chosen label.
     pub text: Option<String>,
 }
+
+/// The tabs in a row, for which way to slide.
+pub fn place(tab: Tab) -> usize {
+    TABS.iter().position(|(other, _)| *other == tab).unwrap_or(4)
+}
+
+/// Where the tabs end and a page begins.
+pub const HEADER: f32 = 44.0;
 
 impl Row {
     pub fn value(&self) -> String {
@@ -191,7 +203,41 @@ pub enum Look {
     Line,
     /// Plain text at the left.
     Name,
-    Title,
+    /// The name of a page of the settings window.
+    Big,
+    /// Smaller text that explains, over several lines.
+    Note,
+    /// The name of a setting.
+    Label,
+    Toggle(bool),
+    /// The name of a group of settings.
+    Section,
+    /// Behind the list of pages.
+    Pane,
+    /// Words that open something.
+    Link,
+    /// A button in the corner of the window.
+    Corner,
+    /// A coloured tile with a glyph.
+    Badge(usize),
+    /// Behind a set of choices, one of the choices, and a choice that opens a list.
+    Groove,
+    Segment(bool),
+    Drop,
+    /// Something to choose by its picture, and whether it is chosen.
+    Option(bool),
+    /// The name under such a picture.
+    Caption,
+    Divider,
+    /// Pictures of what a choice looks like.
+    Eyes(EyeStyle),
+    Portrait(Kind),
+    Outline(Shape),
+    Shown(Visibility),
+    Paint(Theme),
+    Swatch(Accent),
+    /// The notch as it is set up now.
+    Stage,
     /// A page in the list of pages, and the one being shown.
     Plain,
     Chosen,
