@@ -42,7 +42,7 @@ fn data(window: HWND) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: window, uID: 1, ..Default::default() }
 }
 
-fn icon() -> Result<HICON> {
+pub fn icon() -> Result<HICON> {
     let mut pixels = [0xFF00_0000u32; SIZE * SIZE];
     let middle = SIZE as f32 / 2.0;
     let mut canvas = Canvas { pixels: &mut pixels, width: SIZE, back: led::BLACK };

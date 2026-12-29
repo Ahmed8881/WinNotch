@@ -3,7 +3,7 @@
 //! Direct2D costs about 0.6 ms per frame however little it draws. The eyes move many times a
 //! second, so they skip it.
 
-use crate::eyes::Pose;
+use crate::{eyes::Pose, settings::EyeStyle};
 
 pub type Color = [f32; 3];
 const VISOR: Color = [16.0, 24.0, 32.0];
@@ -25,11 +25,29 @@ pub const BLACK: [f32; 4] = [255.0, 0.0, 0.0, 0.0];
 /// `x` and `y` are the middle of the eyes in pixels and `scale` is pixels per unit.
 /// `happy` runs from 0 to 1 and raises the lower lids, leaving two arches.
 pub fn paint(canvas: &mut Canvas, (x, y): (f32, f32), scale: f32, pose: Pose, happy: f32, led: Color) {
+    paint_as(canvas, (x, y), scale, pose, happy, led, EyeStyle::Robot);
+}
+
+pub fn paint_as(
+    canvas: &mut Canvas,
+    (x, y): (f32, f32),
+    scale: f32,
+    pose: Pose,
+    happy: f32,
+    led: Color,
+    style: EyeStyle,
+) {
     let height = canvas.pixels.len() / canvas.width;
     let (half_w, half_h) = (HALF.0 * scale, HALF.1 * scale);
-    let eye_h = (6.5 * (1.0 - pose.lid)).max(0.7) * scale;
-    let eye_w = 4.5 * scale;
-    let radius = eye_h.min(4.0 * scale);
+    let (width, tall, round) = match style {
+        EyeStyle::Robot => (4.5, 6.5, 4.0),
+        EyeStyle::Round => (5.5, 5.5, 5.5),
+        EyeStyle::Square => (5.0, 5.0, 1.0),
+        EyeStyle::Wide => (7.0, 3.5, 3.0),
+    };
+    let eye_h = (tall * (1.0 - pose.lid)).max(0.7) * scale;
+    let eye_w = width * scale;
+    let radius = eye_h.min(round * scale);
     let eye_y = pose.y * 2.0 * scale;
     let lower_lid = half_h + (eye_y + eye_h * 0.3 - half_h) * happy;
 
@@ -58,12 +76,12 @@ fn blend(light: f32, visor: f32, led: Color, back: [f32; 4]) -> u32 {
 }
 
 /// How much of a pixel is inside a shape whose edge is `distance` away.
-fn coverage(distance: f32) -> f32 {
+pub fn coverage(distance: f32) -> f32 {
     (0.5 - distance).clamp(0.0, 1.0)
 }
 
 /// Distance to a rounded box centred on zero; negative inside.
-fn rounded(x: f32, y: f32, half_w: f32, half_h: f32, radius: f32) -> f32 {
+pub fn rounded(x: f32, y: f32, half_w: f32, half_h: f32, radius: f32) -> f32 {
     let (x, y) = (x.abs() - half_w + radius, y.abs() - half_h + radius);
     let outside = if x > 0.0 && y > 0.0 { (x * x + y * y).sqrt() } else { x.max(y) };
     outside - radius

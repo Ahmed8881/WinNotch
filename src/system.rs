@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use windows::{
-    core::{w, Owned, HSTRING, PCWSTR, PWSTR},
+    core::{w, Owned, GUID, HSTRING, PCWSTR, PWSTR},
     Win32::{
         Foundation::*,
         Globalization::*,
@@ -15,37 +15,53 @@ use windows::{
         },
         UI::{
             Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
-            Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, ShellExecuteW, KF_FLAG_DEFAULT},
+            Shell::{FOLDERID_Documents, FOLDERID_Downloads, SHGetKnownFolderPath, ShellExecuteW, KF_FLAG_DEFAULT},
             WindowsAndMessaging::*,
         },
     },
 };
 
-use crate::{dates, visibility::Front};
+use crate::{dates, settings::Clock, visibility::Front};
 
 pub fn now() -> u64 {
     unsafe { GetTickCount64() }
 }
 
-/// Time and date in the user's own format, and how long until the time changes.
-pub fn clock() -> (String, String, u64) {
+/// Time and date the way the user wants them, and how long until the next minute.
+pub fn clock(style: Clock, seconds: bool) -> (String, String, u64) {
+    let format = match (style, seconds) {
+        (Clock::Windows, _) => PCWSTR::null(),
+        (Clock::Twelve, false) => w!("h:mm tt"),
+        (Clock::Twelve, true) => w!("h:mm:ss tt"),
+        (Clock::Day, false) => w!("HH:mm"),
+        (Clock::Day, true) => w!("HH:mm:ss"),
+    };
+    // Windows only takes this flag without a format.
+    let flags = if format.is_null() && !seconds { TIME_NOSECONDS } else { Default::default() };
     let mut buffer = [0u16; 128];
     unsafe {
         let local = GetLocalTime();
-        let length = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&local), PCWSTR::null(), Some(&mut buffer));
+        let length = GetTimeFormatEx(PCWSTR::null(), flags, Some(&local), format, Some(&mut buffer));
         let time = text(&buffer, length);
-        let length = GetDateFormatEx(
-            PCWSTR::null(),
-            DATE_LONGDATE,
-            Some(&local),
-            PCWSTR::null(),
-            Some(&mut buffer),
-            PCWSTR::null(),
-        );
-        let date = text(&buffer, length);
         let left = 60_000 - u64::from(local.wSecond) * 1000 - u64::from(local.wMilliseconds).min(999);
-        (time, date, left)
+        (time, date(DATE_LONGDATE, PCWSTR::null()), left)
     }
+}
+
+/// Such as "Tue 29 Dec".
+pub fn short_date() -> String {
+    date(Default::default(), w!("ddd d MMM"))
+}
+
+/// Such as "2026-12-29", for file names.
+pub fn file_date() -> String {
+    date(Default::default(), w!("yyyy-MM-dd"))
+}
+
+fn date(flags: ENUM_DATE_FORMATS_FLAGS, format: PCWSTR) -> String {
+    let mut buffer = [0u16; 128];
+    let length = unsafe { GetDateFormatEx(PCWSTR::null(), flags, None, format, Some(&mut buffer), PCWSTR::null()) };
+    text(&buffer, length)
 }
 
 /// Universal time in units of 100 nanoseconds since 1601.
@@ -62,8 +78,16 @@ pub fn midnight() -> i64 {
 }
 
 pub fn downloads() -> Option<PathBuf> {
+    known_folder(&FOLDERID_Downloads)
+}
+
+pub fn documents() -> Option<PathBuf> {
+    known_folder(&FOLDERID_Documents)
+}
+
+fn known_folder(id: &GUID) -> Option<PathBuf> {
     unsafe {
-        let path = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
+        let path = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
         let folder = path.to_string().ok().map(PathBuf::from);
         CoTaskMemFree(Some(path.0.cast()));
         folder

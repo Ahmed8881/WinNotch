@@ -1,12 +1,15 @@
 //! What the open notch contains, as a flat list the renderer draws and clicks are matched against.
 
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
 use crate::{
     business, calendar, clocks, convert,
     editor::Editor,
+    lang::tr,
     links,
     media::{Command, Track},
     notes,
-    settings::Alert,
+    settings::{Page, Setting},
     shelf, units, weather,
 };
 
@@ -43,6 +46,7 @@ pub enum Tab {
     Usage,
     Visitors,
     Revenue,
+    Welcome,
 }
 
 const TABS: [(Tab, &str); 6] = [
@@ -100,6 +104,7 @@ pub mod icon {
     pub const LOW: &str = "\u{E851}";
     pub const ONLINE: &str = "\u{E774}";
     pub const OFFLINE: &str = "\u{F384}";
+    pub const HELLO: &str = "\u{E76E}";
     pub const BLUETOOTH: &str = "\u{E702}";
 }
 
@@ -126,6 +131,11 @@ pub enum Action {
     ClearClipboard,
     Media(Command),
     Change(Setting),
+    AllSettings,
+    /// In the settings window.
+    Page(Page),
+    Scroll(bool),
+    Visit(&'static str),
     /// Start typing in the field.
     Type,
     Note(notes::Act),
@@ -136,24 +146,30 @@ pub enum Action {
     Unit(units::Act),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Setting {
-    Visibility,
-    Eyes,
-    Accent,
-    Theme,
-    Shape,
-    Edge,
-    Size,
-    Display,
-    Hover,
-    Fullscreen,
-    Autostart,
-    GameStats,
-    ScreenTime,
-    Alert(Alert),
-    /// The rule for the program in front.
-    App,
+/// One setting, as the user sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub setting: Setting,
+    pub name: String,
+    pub labels: Vec<&'static str>,
+    pub chosen: usize,
+    /// Shown instead of the chosen label.
+    pub text: Option<String>,
+}
+
+impl Row {
+    pub fn value(&self) -> String {
+        let label = || self.labels.get(self.chosen).map(|label| tr(label).to_owned());
+        self.text.clone().or_else(label).unwrap_or_default()
+    }
+
+    pub fn next(&self) -> usize {
+        (self.chosen + 1) % self.labels.len().max(1)
+    }
+
+    pub fn is_switch(&self) -> bool {
+        self.labels == ["Off", "On"]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -174,6 +190,12 @@ pub enum Look {
     Line,
     /// Plain text at the left.
     Name,
+    Title,
+    /// A page in the list of pages, and the one being shown.
+    Plain,
+    Chosen,
+    /// At the right of a row.
+    Switch(bool),
     Small,
     /// A date in the month view.
     Day {
@@ -229,7 +251,7 @@ pub struct View<'a> {
     pub stopwatch_runs: bool,
     pub water: &'a str,
     pub clips: &'a [String],
-    pub settings: &'a [(Setting, String, &'static str)],
+    pub settings: &'a [Row],
     /// Index of the first row shown.
     pub scroll: usize,
 }
@@ -300,10 +322,30 @@ pub fn items(view: &View) -> Vec<Item> {
             ));
         }
         Tab::Settings => {
-            for (row, (setting, name, value)) in view.settings.iter().skip(view.scroll).take(TALL_ROWS).enumerate() {
-                let area = row_area(row);
-                list.push(button(area, Look::Row, name, Action::Change(*setting)));
-                list.push(Item { area, look: Look::Value, text: (*value).into(), action: None });
+            for (index, row) in view.settings.iter().take(ROWS).enumerate() {
+                let area = row_area(index);
+                let look = if row.is_switch() { Look::Switch(row.chosen == 1) } else { Look::Value };
+                list.push(button(area, Look::Row, &row.name, Action::Change(row.setting)));
+                list.push(Item { area, look, text: row.value(), action: None });
+            }
+            list.push(button(row_area(ROWS), Look::Button, "All settings", Action::AllSettings));
+        }
+        Tab::Welcome => {
+            list.push(label(92.0, 30.0, Look::Body, "Welcome to WinNotch"));
+            for (row, line) in [
+                "Point at the top of the screen to open it.",
+                "Win+Alt+N opens it from the keyboard.",
+                "Drop files on it to keep them at hand.",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                list.push(label(120.0 + row as f32 * 22.0, 22.0, Look::Small, line));
+            }
+            for (area, (text, action)) in row(2, 130.0, 196.0, 32.0)
+                .zip([("All settings", Action::AllSettings), ("Start", Action::Open(Tab::Home))])
+            {
+                list.push(button(area, Look::Button, text, action));
             }
         }
         Tab::Tools => {
@@ -350,6 +392,50 @@ pub fn hit(items: &[Item], (x, y): (f32, f32)) -> Option<usize> {
     })
 }
 
+/// Where a key takes the keyboard from `current`, among what can be pressed.
+pub fn next_item(items: &[Item], current: Option<usize>, key: VIRTUAL_KEY, back: bool) -> Option<usize> {
+    let all: Vec<usize> = (0..items.len()).filter(|&index| items[index].action.is_some()).collect();
+    let at = current.and_then(|current| all.iter().position(|&index| index == current));
+    let Some(at) = at else { return all.first().copied() };
+    let step = |forward| {
+        let count = all.len();
+        Some(all[(at + if forward { 1 } else { count - 1 }) % count])
+    };
+    let from = items[all[at]].area;
+    let nearest = |inside: fn(f32) -> bool| {
+        let distance = |index: &usize| {
+            let to = items[*index].area;
+            (to.1 - from.1).abs() * 4.0 + ((to.0 + to.2) - (from.0 + from.2)).abs()
+        };
+        let there = all.iter().copied().filter(|&index| inside(items[index].area.1 - from.1));
+        there.min_by(|a, b| distance(a).total_cmp(&distance(b)))
+    };
+    match key {
+        VK_TAB => step(!back),
+        VK_RIGHT => step(true),
+        VK_LEFT => step(false),
+        VK_DOWN => nearest(|down| down > 1.0),
+        VK_UP => nearest(|down| down < -1.0),
+        _ => None,
+    }
+}
+
+/// What to call an item that only shows a glyph.
+pub fn spoken(item: &Item) -> &str {
+    match item.action {
+        Some(Action::Open(Tab::Home)) => "Home",
+        Some(Action::Open(Tab::Media)) => "Media",
+        Some(Action::Open(Tab::Timer)) => "Timer",
+        Some(Action::Open(Tab::Clipboard)) => "Clipboard",
+        Some(Action::Open(Tab::Tools)) => "Tools",
+        Some(Action::Open(Tab::Settings)) => "Settings",
+        Some(Action::Media(Command::Previous)) => "Previous",
+        Some(Action::Media(Command::PlayPause)) => "Play or pause",
+        Some(Action::Media(Command::Next)) => "Next",
+        _ => &item.text,
+    }
+}
+
 /// Evenly spaced areas, centred.
 fn row(count: usize, width: f32, top: f32, height: f32) -> impl Iterator<Item = Area> {
     const GAP: f32 = 6.0;
@@ -372,8 +458,6 @@ pub fn button(area: Area, look: Look, text: &str, action: Action) -> Item {
 mod tests {
     use super::*;
 
-    const SETTINGS: &[(Setting, String, &str)] = &[(Setting::Eyes, String::new(), "On")];
-
     fn view<'a>(tab: Tab, clips: &'a [String], track: Option<&'a Track>) -> View<'a> {
         View {
             tab,
@@ -388,7 +472,7 @@ mod tests {
             stopwatch_runs: false,
             water: "",
             clips,
-            settings: SETTINGS,
+            settings: &[],
             scroll: 0,
         }
     }
@@ -417,6 +501,24 @@ mod tests {
         let items = items(&view);
         let first = &items[hit(&items, (100.0, 60.0)).unwrap()];
         assert_eq!((first.text.as_str(), first.action), ("clip 7", Some(Action::Copy(7))));
+    }
+
+    #[test]
+    fn keys_reach_every_button_and_move_by_place() {
+        let items = items(&view(Tab::Tools, &[], None));
+        let buttons = items.iter().filter(|item| item.action.is_some()).count();
+        let mut at = next_item(&items, None, VK_TAB, false);
+        let first = at;
+        for _ in 1..buttons {
+            at = next_item(&items, at, VK_TAB, false);
+            assert_ne!(at, first);
+        }
+        assert_eq!(next_item(&items, at, VK_TAB, false), first);
+        assert_eq!(next_item(&items, first, VK_TAB, true), at);
+        let named = |name| items.iter().position(|item| item.text == name);
+        assert_eq!(next_item(&items, named("Calendar"), VK_DOWN, false), named("Screen time"));
+        assert_eq!(next_item(&items, named("Screen time"), VK_UP, false), named("Calendar"));
+        assert_eq!(next_item(&items, named("Sales"), VK_DOWN, false), None);
     }
 
     #[test]

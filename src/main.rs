@@ -2,6 +2,7 @@
 
 mod activity;
 mod autostart;
+mod backup;
 mod battery;
 mod business;
 mod calendar;
@@ -12,6 +13,7 @@ mod countdown;
 mod dates;
 mod editor;
 mod eyes;
+mod lang;
 mod led;
 mod links;
 mod lyrics;
@@ -21,10 +23,12 @@ mod net;
 mod notch;
 mod notes;
 mod panel;
+mod pet;
 mod render;
 mod screentime;
 mod secret;
 mod settings;
+mod setup;
 mod shelf;
 mod signals;
 mod sounds;
@@ -37,6 +41,7 @@ mod units;
 mod usage;
 mod visibility;
 mod weather;
+mod window;
 
 use std::{
     cell::{Cell, RefCell},
@@ -60,15 +65,16 @@ use windows::{
             Ole::OleInitialize,
             Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING},
             SystemServices::*,
-            Threading::CreateMutexW,
+            Threading::{CreateMutexW, WaitForSingleObject},
         },
         UI::{
             Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK},
             Controls::WM_MOUSELEAVE,
             HiDpi::*,
             Input::KeyboardAndMouse::{
-                RegisterHotKey, TrackMouseEvent, MOD_ALT, MOD_NOREPEAT, MOD_WIN, TME_LEAVE, TRACKMOUSEEVENT,
-                VIRTUAL_KEY, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_UP,
+                GetKeyState, RegisterHotKey, TrackMouseEvent, MOD_ALT, MOD_NOREPEAT, MOD_WIN, TME_LEAVE,
+                TRACKMOUSEEVENT, VIRTUAL_KEY, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_SHIFT, VK_TAB,
+                VK_UP,
             },
             Shell::{DragAcceptFiles, HDROP},
             WindowsAndMessaging::*,
@@ -92,10 +98,11 @@ use monitor::Monitor;
 use net::{Net, Topic};
 use notch::{Notch, Phase};
 use notes::Notes;
-use panel::{icon, Action, Setting, Tab, View};
+use panel::{icon, Action, Row, Tab, View};
+use pet::Mood;
 use render::{Frame, Renderer};
 use screentime::ScreenTime;
-use settings::{Alert, Choice, Display, Edge, Settings, Shape};
+use settings::{Alert, AppRule, Choice, Display, Edge, Forget, Page, Pick, Setting, Settings, Shape, FIELDS};
 use shelf::Shelf;
 use signals::Signal;
 use sounds::Sounds;
@@ -112,6 +119,7 @@ const WM_TRAY: u32 = WM_APP + 2;
 const WM_SIGNAL: u32 = WM_APP + 3;
 const WM_NET: u32 = WM_APP + 4;
 const WM_WORK: u32 = WM_APP + 5;
+const WM_SETTINGS: u32 = WM_APP + 6;
 const HOTKEY: i32 = 1;
 const NOTICE: Duration = Duration::from_secs(2);
 const DEVICE: Duration = Duration::from_secs(4);
@@ -119,6 +127,8 @@ const ALERT: Duration = Duration::from_secs(10);
 const MENU_EYES: usize = 1;
 const MENU_QUIT: usize = 2;
 const MENU_OPEN: usize = 3;
+const MENU_SETTINGS: usize = 4;
+const BACKUPS: &str = "WinNotch backups";
 
 /// Finished on another thread.
 enum Work {
@@ -169,6 +179,18 @@ struct App {
     used: Option<Summary>,
     visitors: Account,
     revenue: Account,
+    /// The item the keyboard is on, when the notch was opened from the keyboard.
+    keys: Option<usize>,
+    /// Had the keyboard before that.
+    keys_from: HWND,
+    /// When something was last copied.
+    copied_at: u64,
+    /// Day and part of the day of the last greeting.
+    greeted: Option<(i64, i64)>,
+    /// Restore was pressed once.
+    sure: bool,
+    /// The saved files were just replaced, so they must not be overwritten on the way out.
+    restored: bool,
     /// Where the mouse button went down.
     pressed: Option<(f32, f32)>,
     /// The keyboard goes to the notch, which stays open meanwhile.
@@ -214,7 +236,7 @@ impl App {
         let (scale, center_x, top) = place(&settings);
         let mut app = Self {
             window,
-            renderer: Renderer::new(scale)?,
+            renderer: Renderer::new(scale, render::OPEN)?,
             scale,
             center_x,
             top,
@@ -251,6 +273,12 @@ impl App {
             used: None,
             visitors: Account::load(Service::Plausible),
             revenue: Account::load(Service::Stripe),
+            keys: None,
+            keys_from: HWND::default(),
+            copied_at: 0,
+            greeted: None,
+            sure: false,
+            restored: false,
             pressed: None,
             typing: false,
             typed_from: HWND::default(),
@@ -269,8 +297,16 @@ impl App {
             shown: None,
             front_hook: HWINEVENTHOOK::default(),
         };
+        lang::set(app.settings.language);
         app.media.report_positions(app.settings.lyrics);
+        app.back_up_weekly();
         app.front_changed();
+        if Settings::is_new() {
+            (app.tab, app.summoned) = (Tab::Welcome, true);
+        } else {
+            app.greet();
+        }
+        app.wake();
         Ok(app)
     }
 
@@ -299,6 +335,8 @@ impl App {
         if self.screen_time.counted_at().is_some_and(|at| now - at >= 60_000) {
             self.count_screen_time();
         }
+        let seconds = self.settings.seconds;
+        let (time, date, until_minute) = system::clock(self.settings.clock, seconds);
         let minute = system::local_minutes();
         for title in self.calendar.due(minute) {
             self.show("calendar", icon::CALENDAR, &title, Priority::Alert, Some(ALERT));
@@ -315,10 +353,21 @@ impl App {
         } else {
             self.activities.clear("stats");
         }
+        let keep = match self.settings.forget {
+            Forget::Hour => Some(3_600_000),
+            Forget::Soon => Some(600_000),
+            Forget::Never | Forget::Off => None,
+        };
+        let forget_at = keep.filter(|_| !self.clips.items().is_empty()).map(|keep| self.copied_at + keep);
+        if forget_at.is_some_and(|at| at <= now) {
+            self.clips.clear();
+            self.scroll = 0;
+        }
         let presence =
             if stats { Presence::Full } else { presence(&self.settings, self.front, self.front_program.as_deref()) };
         // Something short-lived, unlike a running timer or a playing song.
         let event = self.activities.current(now).is_some_and(|activity| activity.expires.is_some());
+        let event = event && (presence == Presence::Small || self.settings.events_when_hidden);
         let small = presence != Presence::Full && !(event && presence != Presence::Gone);
         let visible = self.screen_on && (self.summoned || self.typing || !small || presence == Presence::Small);
         if self.save_at.is_some_and(|at| at <= now) {
@@ -341,16 +390,16 @@ impl App {
             // A timer still has to go off while the notch is out of sight.
             // At most an hour, because the clock may be changed meanwhile.
             let reminder = self.calendar.next_reminder().map(|at| {
-                let left = system::clock().2 + (at - minute - 1).clamp(0, 60) as u64 * 60_000;
+                let left = until_minute + (at - minute - 1).clamp(0, 60) as u64 * 60_000;
                 now + left
             });
             let idle = self.transfer.as_ref().map(Transfer::idle_at);
-            let wakes = [idle, self.countdown.ends_at(), self.water.next_wake(), self.save_at, reminder];
+            let wakes = [idle, self.countdown.ends_at(), self.water.next_wake(), self.save_at, reminder, forget_at];
             self.sleep_until(wakes.into_iter().flatten().min(), now);
             return;
         }
 
-        if self.countdown.ends_at().is_some() {
+        if self.countdown.ends_at().is_some() && self.settings.timers {
             self.show("timer", icon::TIMER, &self.countdown.text(now), Priority::Timer, None);
         } else {
             self.activities.clear("timer");
@@ -360,11 +409,13 @@ impl App {
         let line = line.map(str::to_owned);
         if let Some(track) = playing {
             let text = line.clone().unwrap_or_else(|| track.title.clone());
-            self.show("media", icon::MEDIA, &text, Priority::Media, None);
+            if self.settings.music {
+                self.show("media", icon::MEDIA, &text, Priority::Media, None);
+            }
         }
-        let (time, date, until_minute) = system::clock();
         let (icon, text, level) = match self.activities.current(now) {
             Some(activity) => (activity.icon, activity.text.clone(), activity.level),
+            None if self.settings.show_date => ("", format!("{time}   {}", system::short_date()), None),
             None => ("", time.clone(), None),
         };
         let rest = if small {
@@ -377,7 +428,8 @@ impl App {
         let openness = self.notch.openness(now);
         let mut wakes = vec![self.notch.next_wake(now), self.countdown.next_wake(now), self.activities.next_wake()];
         wakes.extend([
-            Some(now + until_minute),
+            Some(now + if seconds { (until_minute - 1) % 1000 + 1 } else { until_minute }),
+            forget_at,
             self.save_at,
             self.water.next_wake(),
             measured,
@@ -388,16 +440,17 @@ impl App {
             wakes.push(self.stopwatch.next_wake(now));
         }
         // The thin bar has no room for them until it has grown.
-        let eyes = (self.settings.eyes && (!small || openness > 0.5)).then(|| {
+        let face = self.settings.eyes || self.settings.pet;
+        let eyes = (face && (!small || openness > 0.5)).then(|| {
             let pose = self.eyes.update(self.pointer_from_center(openness, rest), now);
             wakes.push(Some(self.eyes.next_wake(now)));
             pose
         });
-        let settings = if self.tab == Tab::Settings { self.setting_rows() } else { Vec::new() };
+        let settings = if self.tab == Tab::Settings { self.quick_rows() } else { Vec::new() };
         let items = if openness > 0.0 {
             let mut items = panel::items(&View {
                 tab: self.tab,
-                eyes: self.settings.eyes,
+                eyes: face,
                 time: &time,
                 date: &date,
                 track: self.track.as_ref(),
@@ -436,6 +489,20 @@ impl App {
                 ],
                 _ => Vec::new(),
             });
+            // The user's own texts are never in these, except by chance.
+            for item in &mut items {
+                if matches!(
+                    item.look,
+                    panel::Look::Button
+                        | panel::Look::Tile
+                        | panel::Look::Small
+                        | panel::Look::Muted
+                        | panel::Look::Body
+                        | panel::Look::Hint { .. }
+                ) {
+                    item.text = lang::tr(&item.text).into();
+                }
+            }
             items
         } else {
             Vec::new()
@@ -458,6 +525,11 @@ impl App {
             accent: self.settings.accent.rgb(),
             theme: self.settings.theme,
             shape: self.settings.shape,
+            opacity: self.settings.opacity.alpha(),
+            outline: self.settings.outline,
+            corners: self.settings.corners.radius(),
+            eye_style: self.settings.eye_style,
+            pet: self.settings.pet.then(|| self.mood(openness, now)),
             edge,
             openness,
             eyes,
@@ -467,6 +539,7 @@ impl App {
             level,
             items,
             hover,
+            focus: self.keys.filter(|_| openness == 1.0),
         };
         if self.shown.as_ref() != Some(&frame) {
             // A failed draw is tried again on the next wake.
@@ -494,16 +567,58 @@ impl App {
         }
     }
 
+    fn mood(&mut self, openness: f32, now: u64) -> Mood {
+        const DOZE: u64 = 5 * 60_000;
+        let alert = self.activities.current(now).is_some_and(|activity| activity.priority == Priority::Alert);
+        if alert {
+            Mood::Surprised
+        } else if self.battery.is_some_and(|battery| !battery.plugged_in && battery.percent <= 20) {
+            Mood::Worried
+        } else if openness > 0.0 || self.track.as_ref().is_some_and(|track| track.playing) {
+            Mood::Happy
+        } else if system::idle() > DOZE {
+            Mood::Sleepy
+        } else {
+            Mood::Normal
+        }
+    }
+
+    /// Once in each part of the day.
+    fn greet(&mut self) {
+        let minute = system::local_minutes();
+        let hour = minute.rem_euclid(24 * 60) / 60;
+        let (part, text) = match hour {
+            5..=11 => (0, "Good morning"),
+            12..=17 => (1, "Good afternoon"),
+            18..=22 => (2, "Good evening"),
+            _ => return,
+        };
+        let greeting = Some((minute.div_euclid(24 * 60), part));
+        if self.settings.greetings && self.greeted != greeting {
+            self.greeted = greeting;
+            self.show("hello", icon::HELLO, text, Priority::Notice, Some(DEVICE));
+        }
+    }
+
     fn show(&mut self, id: &'static str, icon: &'static str, text: &str, priority: Priority, lasts: Option<Duration>) {
         let expires = lasts.map(|time| system::now() + time.as_millis() as u64);
+        // These three show the user's own words.
+        let text = if matches!(id, "media" | "calendar" | "message") { text } else { lang::tr(text) };
         self.activities.show(Activity { id, icon, text: text.into(), level: None, priority, expires });
     }
 
     fn alert(&mut self, alert: Alert, icon: &'static str, text: &str, level: Option<f32>, lasts: Duration) {
-        if !self.settings.muted.contains(&alert) {
+        if self.settings.shows(alert) {
             let priority = if lasts == ALERT { Priority::Alert } else { Priority::Notice };
             let expires = Some(system::now() + lasts.as_millis() as u64);
-            self.activities.show(Activity { id: alert.saved(), icon, text: text.into(), level, priority, expires });
+            self.activities.show(Activity {
+                id: alert.id(),
+                icon,
+                text: lang::tr(text).into(),
+                level,
+                priority,
+                expires,
+            });
         }
     }
 
@@ -546,6 +661,9 @@ impl App {
     /// Nothing is drawn while the screen is off.
     fn screen_changed(&mut self, on: bool) {
         self.screen_on = on;
+        if on {
+            self.greet();
+        }
         self.count_screen_time();
         self.wake();
     }
@@ -562,6 +680,11 @@ impl App {
         match action {
             Action::Open(tab) => {
                 self.stop_typing();
+                if self.tab == Tab::Welcome {
+                    // From now on there is a settings file, so this page does not come back.
+                    let saved = self.settings.save();
+                    self.report_save(saved);
+                }
                 (self.tab, self.scroll) = (tab, 0);
                 match tab {
                     Tab::Calendar => self.calendar.show_today(system::local_minutes()),
@@ -682,6 +805,12 @@ impl App {
                 self.scroll = 0;
             }
             Action::Change(setting) => self.change(setting),
+            // Opened outside this call, because the window reads the app.
+            Action::AllSettings => unsafe {
+                self.summoned = false;
+                let _ = PostMessageW(Some(self.window), WM_SETTINGS, WPARAM(0), LPARAM(0));
+            },
+            Action::Page(_) | Action::Scroll(_) | Action::Visit(_) => {}
             Action::Copy(index) => {
                 let copied =
                     self.clips.items().get(index).is_some_and(|text| clipboard::write(self.window, text).is_ok());
@@ -723,7 +852,6 @@ impl App {
     fn wheel(&mut self, up: bool) {
         let last = match self.tab {
             Tab::Clipboard => self.clips.items().len().saturating_sub(panel::ROWS),
-            Tab::Settings => self.setting_rows().len().saturating_sub(panel::TALL_ROWS),
             Tab::Notes if !self.notes.is_open() => self.notes.len().saturating_sub(panel::ROWS),
             Tab::Links => self.links.len().saturating_sub(links::ROWS),
             Tab::Shelf => self.shelf.len().saturating_sub(panel::ROWS),
@@ -736,7 +864,10 @@ impl App {
 
     fn clipboard_changed(&mut self) {
         if let Some(text) = clipboard::read(self.window) {
-            self.clips.add(text);
+            if self.settings.forget != Forget::Off {
+                self.clips.add(text);
+                self.copied_at = system::now();
+            }
             self.scroll = 0;
             self.alert(Alert::Copied, icon::COPY, "Copied", None, NOTICE);
             self.wake();
@@ -747,8 +878,8 @@ impl App {
         let Some(track) = self.media.latest() else { return };
         self.track = track;
         match self.track.as_ref().filter(|track| track.playing).map(|track| track.title.clone()) {
-            Some(title) => self.show("media", icon::MEDIA, &title, Priority::Media, None),
-            None => self.activities.clear("media"),
+            Some(title) if self.settings.music => self.show("media", icon::MEDIA, &title, Priority::Media, None),
+            _ => self.activities.clear("media"),
         }
         self.follow_lyrics();
         self.wake();
@@ -858,7 +989,7 @@ impl App {
     fn display_changed(&mut self) {
         let (scale, center_x, top) = place(&self.settings);
         if scale != self.scale {
-            if let Ok(renderer) = Renderer::new(scale) {
+            if let Ok(renderer) = Renderer::new(scale, render::OPEN) {
                 self.renderer = renderer;
                 self.scale = scale;
             }
@@ -872,6 +1003,55 @@ impl App {
     fn summon(&mut self) {
         self.summoned = !self.summoned;
         self.wake();
+    }
+
+    /// The same, and lets the keyboard move about in it.
+    fn summon_with_keys(&mut self) {
+        if self.keys.is_some() {
+            return self.leave_keys();
+        }
+        self.summoned = false;
+        self.summon();
+        unsafe {
+            self.keys_from = GetForegroundWindow();
+            if SetForegroundWindow(self.window).as_bool() {
+                self.move_keys(VK_TAB);
+            }
+        }
+    }
+
+    fn leave_keys(&mut self) {
+        self.keys = None;
+        self.summoned = false;
+        unsafe {
+            let _ = SetWindowTextW(self.window, w!("WinNotch"));
+            let _ = SetForegroundWindow(self.keys_from);
+        }
+        self.wake();
+    }
+
+    fn move_keys(&mut self, key: VIRTUAL_KEY) {
+        // The first time, the notch is still opening and has not drawn its buttons yet.
+        let items = self.shown.as_ref().map_or(&[][..], |frame| &frame.items);
+        let back = unsafe { GetKeyState(VK_SHIFT.0.into()) } < 0;
+        self.keys = panel::next_item(items, self.keys, key, back).or(self.keys).or(Some(0));
+        // Screen readers say the title of the window in front when it changes.
+        let name = self.keys.and_then(|index| items.get(index)).map_or("WinNotch", panel::spoken);
+        unsafe {
+            let _ = SetWindowTextW(self.window, &windows::core::HSTRING::from(lang::tr(name)));
+        }
+        self.wake();
+    }
+
+    fn press_keys(&mut self) {
+        let items = self.shown.as_ref().map(|frame| &frame.items);
+        let area = items.zip(self.keys).and_then(|(items, index)| Some(items.get(index)?.area));
+        if let Some((left, top, right, bottom)) = area {
+            self.click(((left + right) / 2.0, (top + bottom) / 2.0));
+            let count = self.shown.as_ref().map_or(0, |frame| frame.items.len());
+            self.keys = self.keys.filter(|&index| index < count).or(Some(0));
+            self.wake();
+        }
     }
 
     /// What the keyboard writes into on this page.
@@ -911,6 +1091,10 @@ impl App {
 
     /// The user went to another window.
     fn focus_lost(&mut self) {
+        if self.keys.take().is_some() {
+            self.summoned = false;
+            self.wake();
+        }
         if self.typing {
             self.typing = false;
             self.save_typed();
@@ -934,6 +1118,13 @@ impl App {
     fn typed(&mut self, unit: u16) {
         const PASTE: u16 = 0x16;
         const COPY: u16 = 0x03;
+        if self.keys.is_some() && !self.typing {
+            return match unit {
+                27 => self.leave_keys(),
+                13 | 32 => self.press_keys(),
+                _ => {}
+            };
+        }
         if unit == 27 {
             self.stop_typing();
             return self.wake();
@@ -955,6 +1146,12 @@ impl App {
     }
 
     fn key(&mut self, key: VIRTUAL_KEY) {
+        if self.keys.is_some() && (!self.typing || key == VK_TAB) {
+            if matches!(key, VK_TAB | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {
+                self.move_keys(key);
+            }
+            return;
+        }
         let Some(editor) = self.editor() else { return };
         match key {
             VK_LEFT => editor.step(Step::Left),
@@ -1099,6 +1296,9 @@ impl App {
     }
 
     fn quit(&mut self) {
+        if self.restored {
+            return;
+        }
         self.save_typed();
         self.count_screen_time();
         self.save_screen_time();
@@ -1115,74 +1315,146 @@ impl App {
         }
     }
 
-    fn setting_rows(&self) -> Vec<(Setting, String, &'static str)> {
-        let settings = &self.settings;
-        let mut rows = vec![
-            (Setting::Visibility, "Show the notch".into(), settings.visibility.label()),
-            (Setting::Eyes, "Robotic eyes".into(), settings.eyes.label()),
-            (Setting::Accent, "Colour".into(), settings.accent.label()),
-            (Setting::Theme, "Theme".into(), settings.theme.label()),
-            (Setting::Shape, "Position".into(), settings.shape.label()),
-            (Setting::Edge, "Edge light".into(), settings.edge.label()),
-            (Setting::Size, "Size".into(), settings.size.label()),
-            (Setting::Display, "Display".into(), settings.display.label()),
-            (Setting::Hover, "Open with".into(), settings.hover.label()),
-            (Setting::Fullscreen, "Hide in fullscreen".into(), settings.hide_in_fullscreen.label()),
-            (Setting::GameStats, "Stats over fullscreen apps".into(), settings.game_stats.label()),
-            (Setting::ScreenTime, "Count screen time".into(), settings.screen_time.label()),
-            (Setting::Autostart, "Start with Windows".into(), self.autostart.label()),
-        ];
-        for (alert, _, name) in Alert::ALL {
-            rows.push((Setting::Alert(*alert), (*name).into(), (!settings.muted.contains(alert)).label()));
+    /// The settings on one page of the settings window.
+    fn rows(&self, page: Page) -> Vec<Row> {
+        let mut settings: Vec<_> =
+            FIELDS.iter().filter(|(_, _, on, _)| *on == page).map(|(setting, ..)| *setting).collect();
+        match page {
+            Page::General => settings.insert(0, Setting::Autostart),
+            Page::Notch if self.front_program.is_some() => settings.push(Setting::App),
+            Page::Backup => settings.extend([Setting::BackUp, Setting::Restore]),
+            _ => {}
         }
-        if let Some(program) = &self.front_program {
-            rows.push((Setting::App, format!("In {program}"), settings.rule(program).label()));
-        }
-        rows
+        settings.into_iter().filter_map(|setting| self.row(setting)).collect()
+    }
+
+    /// The few on the notch itself.
+    fn quick_rows(&self) -> Vec<Row> {
+        let settings = [Setting::Eyes, Setting::Pet, Setting::Theme, Setting::Visibility];
+        settings.into_iter().filter_map(|setting| self.row(setting)).collect()
+    }
+
+    fn row(&self, setting: Setting) -> Option<Row> {
+        let row = |name: &str, labels, chosen| Row { setting, name: lang::tr(name).into(), labels, chosen, text: None };
+        Some(match setting {
+            Setting::Autostart => row("Start with Windows", self.autostart.labels(), usize::from(self.autostart)),
+            Setting::App => {
+                let program = self.front_program.as_ref()?;
+                let rule = self.settings.rule(program);
+                row(program, rule.labels(), rule.chosen())
+            }
+            Setting::BackUp => row("Back up now", Vec::new(), 0),
+            Setting::Restore => {
+                let newest = system::documents().and_then(|folder| backup::newest(&folder.join(BACKUPS)));
+                let text =
+                    if self.sure { "Click again to restore".into() } else { newest.unwrap_or("None yet".into()) };
+                Row { text: Some(lang::tr(&text).into()), ..row("Restore the last backup", Vec::new(), 0) }
+            }
+            _ => {
+                let name = FIELDS.iter().find(|(field, ..)| *field == setting)?.3;
+                let mut settings = self.settings.clone();
+                let field = settings.field(setting)?;
+                row(name, field.labels(), field.chosen())
+            }
+        })
     }
 
     fn change(&mut self, setting: Setting) {
-        let settings = &mut self.settings;
+        if let Some(row) = self.row(setting) {
+            self.choose(setting, row.next());
+        }
+    }
+
+    fn choose(&mut self, setting: Setting, index: usize) {
+        let sure = std::mem::take(&mut self.sure);
+        if let Some(field) = self.settings.field(setting) {
+            field.choose(index);
+        }
         match setting {
-            Setting::Visibility => settings.visibility = settings.visibility.next(),
-            Setting::Eyes => {
-                settings.eyes = !settings.eyes;
-                self.eyes = Eyes::new(system::now());
+            Setting::Eyes | Setting::Pet => self.eyes = Eyes::new(system::now()),
+            Setting::Shape | Setting::Size | Setting::Display => self.display_changed(),
+            Setting::ScreenTime => self.count_screen_time(),
+            Setting::Language => lang::set(self.settings.language),
+            Setting::Lyrics => {
+                self.media.report_positions(self.settings.lyrics);
+                self.lyrics.forget();
+                self.follow_lyrics();
             }
-            Setting::Accent => settings.accent = settings.accent.next(),
-            Setting::Theme => settings.theme = settings.theme.next(),
-            Setting::Edge => settings.edge = settings.edge.next(),
-            Setting::Shape | Setting::Size | Setting::Display => {
-                match setting {
-                    Setting::Shape => settings.shape = settings.shape.next(),
-                    Setting::Size => settings.size = settings.size.next(),
-                    _ => settings.display = settings.display.next(),
-                }
-                self.display_changed();
-            }
-            Setting::Hover => settings.hover = settings.hover.next(),
-            Setting::Fullscreen => settings.hide_in_fullscreen = !settings.hide_in_fullscreen,
-            Setting::GameStats => settings.game_stats = !settings.game_stats,
-            Setting::ScreenTime => {
-                settings.screen_time = !settings.screen_time;
-                self.count_screen_time();
-            }
+            Setting::Music if !self.settings.music => self.activities.clear("media"),
+            Setting::Forget if self.settings.forget == Forget::Off => self.clips.clear(),
             Setting::Autostart => {
-                if autostart::set(!self.autostart).is_err() {
+                if autostart::set(index == 1).is_err() {
                     self.show("settings", icon::ALERT, "Windows refused", Priority::Notice, Some(NOTICE));
                 }
                 self.autostart = autostart::is_on();
                 return;
             }
-            Setting::Alert(alert) => settings.toggle_alert(alert),
             Setting::App => {
-                if let Some(program) = &self.front_program {
-                    settings.set_rule(program, settings.rule(program).next());
+                if let (Some(program), Some((rule, ..))) = (&self.front_program, AppRule::ALL.get(index)) {
+                    self.settings.set_rule(program, *rule);
                 }
             }
+            Setting::BackUp => {
+                self.save_everything();
+                let saved = self.back_up("");
+                let text = if saved.is_ok() { "Saved in Documents" } else { "Could not save" };
+                return self.show("backup", icon::CHECK, text, Priority::Notice, Some(DEVICE));
+            }
+            Setting::Restore if !sure => {
+                self.sure = true;
+                return;
+            }
+            Setting::Restore => return self.restore(),
+            _ => {}
         }
-        if self.settings.save().is_err() {
-            self.show("settings", icon::ALERT, "Could not save", Priority::Notice, Some(ALERT));
+        let saved = self.settings.save();
+        self.report_save(saved);
+    }
+
+    fn save_everything(&mut self) {
+        self.save_typed();
+        self.count_screen_time();
+        self.save_screen_time();
+        let saved = self.settings.save();
+        self.report_save(saved);
+    }
+
+    fn back_up(&self, kind: &str) -> std::io::Result<PathBuf> {
+        let folder = system::documents().ok_or(std::io::ErrorKind::NotFound)?.join(BACKUPS);
+        let minute = system::local_minutes().rem_euclid(24 * 60);
+        let name = format!("{} {:02}{:02}{kind}", system::file_date(), minute / 60, minute % 60);
+        backup::save(&store::folder()?, &folder, &name)
+    }
+
+    fn back_up_weekly(&mut self) {
+        let Some(folder) = system::documents().filter(|_| self.settings.weekly_backup) else { return };
+        let folder = folder.join(BACKUPS);
+        let day = |name: String| {
+            let mut date = name.get(..10)?.split('-').map(str::parse);
+            Some(dates::from_civil(date.next()?.ok()?, date.next()?.ok()?, date.next()?.ok()?))
+        };
+        let today = system::local_minutes().div_euclid(24 * 60);
+        if backup::newest(&folder).and_then(day).is_none_or(|last| today - last >= backup::WEEK) {
+            let saved = self.back_up(" weekly").and_then(|_| backup::tidy(&folder));
+            self.report_save(saved);
+        }
+    }
+
+    /// Everything is read again by starting again.
+    fn restore(&mut self) {
+        self.save_everything();
+        let restored = (|| {
+            let folder = system::documents().ok_or(std::io::ErrorKind::NotFound)?.join(BACKUPS);
+            let newest = backup::newest(&folder).ok_or(std::io::ErrorKind::NotFound)?;
+            backup::restore(&store::folder()?, &folder, &newest)?;
+            std::process::Command::new(std::env::current_exe()?).arg("--after").spawn()
+        })();
+        if restored.is_err() {
+            return self.show("backup", icon::ALERT, "No backup to restore", Priority::Notice, Some(DEVICE));
+        }
+        self.restored = true;
+        unsafe {
+            let _ = PostMessageW(Some(self.window), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
     }
 }
@@ -1226,6 +1498,7 @@ fn show_menu(window: HWND) {
         let checked = if eyes { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN, w!("Open the notch\tWin+Alt+N"));
         let _ = AppendMenuW(menu, MF_STRING | checked, MENU_EYES, w!("Robotic eyes"));
+        let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("All settings"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit WinNotch"));
         let point = system::pointer().unwrap_or_default();
@@ -1241,6 +1514,9 @@ fn show_menu(window: HWND) {
             app.change(Setting::Eyes);
             app.wake();
         }),
+        MENU_SETTINGS => unsafe {
+            let _ = PostMessageW(Some(window), WM_SETTINGS, WPARAM(0), LPARAM(0));
+        },
         MENU_QUIT => unsafe {
             let _ = DestroyWindow(window);
         },
@@ -1296,6 +1572,11 @@ extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam
         WM_SIGNAL => with_app(App::signalled),
         WM_NET => with_app(App::downloaded),
         WM_WORK => with_app(App::worked),
+        WM_SETTINGS => {
+            if window::open().is_err() {
+                warn("The settings window could not be opened.");
+            }
+        }
         WM_POWERBROADCAST => {
             power_broadcast(wparam, lparam);
             return LRESULT(1);
@@ -1307,7 +1588,7 @@ extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam
         WM_CHAR => with_app(|app| app.typed(wparam.0 as u16)),
         WM_KEYDOWN => with_app(|app| app.key(VIRTUAL_KEY(wparam.0 as u16))),
         WM_ACTIVATE if wparam.0 as u16 == WA_INACTIVE as u16 => with_app(App::focus_lost),
-        WM_HOTKEY => with_app(App::summon),
+        WM_HOTKEY => with_app(App::summon_with_keys),
         WM_TRAY => match lparam.0 as u32 {
             WM_LBUTTONUP => with_app(App::summon),
             WM_RBUTTONUP => show_menu(window),
@@ -1355,11 +1636,14 @@ extern "system" fn on_window_event(_: HWINEVENTHOOK, event: u32, window: HWND, o
     with_app(|app| if moved { app.front_moved() } else { app.front_changed() });
 }
 
-fn run() -> Result<()> {
+fn run(after: bool) -> Result<()> {
     unsafe {
-        let _single = CreateMutexW(None, true, w!("WinNotch.SingleInstance"))?;
+        let single = CreateMutexW(None, true, w!("WinNotch.SingleInstance"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            return Ok(());
+            // After restoring a backup, the old one is still closing.
+            if !after || WaitForSingleObject(single, 5000) == WAIT_TIMEOUT {
+                return Ok(());
+            }
         }
         // Dragging files needs it.
         OleInitialize(None)?;
@@ -1419,7 +1703,17 @@ fn run() -> Result<()> {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        warn(&format!("WinNotch could not start: {}", error.message()));
+    let argument = std::env::args().nth(1).unwrap_or_default();
+    // The download has this name, so opening it installs. Browsers may add a number to it.
+    let program = std::env::current_exe().unwrap_or_default();
+    let download = program.file_stem().is_some_and(|name| name.to_string_lossy().starts_with("WinNotch-Setup"));
+    let argument = if download && argument.is_empty() { "--install".into() } else { argument };
+    let (result, doing) = match argument.as_str() {
+        "--install" => (setup::install(), "be installed"),
+        "--uninstall" => (setup::uninstall(), "be removed"),
+        argument => (run(argument == "--after"), "start"),
+    };
+    if let Err(error) = result {
+        warn(&format!("WinNotch could not {doing}: {}", error.message()));
     }
 }

@@ -22,16 +22,16 @@ use crate::{
     eyes::Pose,
     led,
     panel::{Area, Item, Look, HEIGHT, WIDTH},
-    settings::{Shape, Theme},
+    pet::{self, Mood},
+    settings::{EyeStyle, Shape, Theme},
 };
 
 pub const RESTING: (f32, f32) = (200.0, 32.0);
 /// A thin bar, without text or eyes.
 pub const SMALL: (f32, f32) = (120.0, 6.0);
-const OPEN: (f32, f32) = (WIDTH, HEIGHT);
+pub const OPEN: (f32, f32) = (WIDTH, HEIGHT);
 /// Middle of the eyes while resting.
 const RESTING_EYES: (f32, f32) = (46.0, 16.0);
-const CORNER: f32 = 16.0;
 
 const BLACK: D2D1_COLOR_F = rgb(0, 0, 0);
 /// Space above a floating notch.
@@ -97,6 +97,13 @@ pub struct Frame {
     pub accent: led::Color,
     pub theme: Theme,
     pub shape: Shape,
+    /// How much of the background covers what is behind it.
+    pub opacity: f32,
+    pub outline: bool,
+    pub corners: f32,
+    pub eye_style: EyeStyle,
+    /// Shown instead of the eyes.
+    pub pet: Option<Mood>,
     /// A lit edge: all of it, or around a place from 0 (left) to 1 (right).
     pub edge: Option<Option<f32>>,
     pub openness: f32,
@@ -110,6 +117,8 @@ pub struct Frame {
     /// Shown while open.
     pub items: Vec<Item>,
     pub hover: Option<usize>,
+    /// The item the keyboard is on.
+    pub focus: Option<usize>,
 }
 
 pub struct Renderer {
@@ -123,6 +132,7 @@ pub struct Renderer {
     emoji: IDWriteTextFormat,
     emoji_small: IDWriteTextFormat,
     large: IDWriteTextFormat,
+    title: IDWriteTextFormat,
     icon: IDWriteTextFormat,
     edit: IDWriteTextFormat,
     write: IDWriteFactory,
@@ -132,7 +142,7 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub fn new(scale: f32) -> Result<Self> {
+    pub fn new(scale: f32, size: (f32, f32)) -> Result<Self> {
         unsafe {
             let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let target = factory.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
@@ -148,9 +158,11 @@ impl Renderer {
             target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let brush = target.CreateSolidColorBrush(&WHITE, None)?;
             let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let surface = Surface::new((OPEN.0 * scale).ceil() as i32, (OPEN.1 * scale).ceil() as i32)?;
+            let surface = Surface::new((size.0 * scale).ceil() as i32, (size.1 * scale).ceil() as i32)?;
             let row = text_format(&write, w!("Segoe UI"), 13.0)?;
             row.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+            let title = text_format(&write, w!("Segoe UI"), 24.0)?;
+            title.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
             let value = text_format(&write, w!("Segoe UI"), 13.0)?;
             value.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
             let edit = text_format(&write, w!("Segoe UI"), 14.0)?;
@@ -167,6 +179,7 @@ impl Renderer {
                 emoji: text_format(&write, w!("Segoe UI Emoji"), 28.0)?,
                 emoji_small: text_format(&write, w!("Segoe UI Emoji"), 14.0)?,
                 large_icon: text_format(&write, w!("Segoe MDL2 Assets"), 18.0)?,
+                title,
                 large: text_format(&write, w!("Segoe UI"), 34.0)?,
                 icon: text_format(&write, w!("Segoe MDL2 Assets"), 14.0)?,
                 edit,
@@ -191,7 +204,9 @@ impl Renderer {
         if let (Some(pose), true) = (frame.eyes, shown.is_some_and(|shown| only_resting_eyes_moved(shown, frame))) {
             return self.draw_resting_eyes(window, pose, frame);
         }
-        self.palette.set(palette(frame.theme));
+        let mut colors = palette(frame.theme);
+        colors.back.a = colors.back.a.min(frame.opacity);
+        self.palette.set(colors);
         let size = self.size(frame.openness, frame.rest);
         let (width, height) = (size.cx as f32 / self.scale, size.cy as f32 / self.scale);
         let all = RECT { left: 0, top: 0, right: size.cx, bottom: size.cy };
@@ -200,10 +215,15 @@ impl Renderer {
             self.target.BeginDraw();
             self.target.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
             // Starts above the top edge, so only the bottom corners show as round.
-            let above = if frame.shape == Shape::Bar { CORNER } else { 0.0 };
-            let radius = CORNER.min((height + above) / 2.0);
+            let above = if frame.shape == Shape::Bar { frame.corners } else { 0.0 };
+            let radius = frame.corners.min((height + above) / 2.0);
             self.fill((0.0, -above, width, height), radius, self.palette.get().back, 1.0);
             self.contents(width, height, frame);
+            if frame.outline {
+                let shape = outline_shape((0.0, -above, width, height), radius);
+                self.brush.SetColor(&self.palette.get().hover);
+                self.target.DrawRoundedRectangle(&shape, &self.brush, 1.5, None);
+            }
             if let Some(place) = frame.edge {
                 self.edge((0.0, -above, width, height), radius, place, frame.accent)?;
             }
@@ -213,14 +233,14 @@ impl Renderer {
             let (x, y, scale) = if frame.big_eyes { (width / 2.0, 92.0, 2.8) } else { (46.0, 25.0, 1.0) };
             let open = frame.openness;
             let middle = (mix(RESTING_EYES.0, x, open), mix(RESTING_EYES.1, y, open));
-            self.paint_eyes(middle, mix(1.0, scale, open), pose, open, frame.accent);
+            self.paint_eyes(middle, mix(1.0, scale, open), pose, frame);
         }
         self.present(window, Some(POINT { x: center_x - size.cx / 2, y: top }), size, all)
     }
 
     /// The eyes move far more often than anything else, so they get redrawn on their own.
     fn draw_resting_eyes(&self, window: HWND, pose: Pose, frame: &Frame) -> Result<()> {
-        self.paint_eyes(RESTING_EYES, 1.0, pose, 0.0, frame.accent);
+        self.paint_eyes(RESTING_EYES, 1.0, pose, frame);
         let (x, y) = RESTING_EYES;
         let area = RECT {
             left: ((x - led::HALF.0) * self.scale).floor() as i32,
@@ -231,11 +251,61 @@ impl Renderer {
         self.present(window, None, self.size(0.0, frame.rest), area)
     }
 
-    fn paint_eyes(&self, (x, y): (f32, f32), size: f32, pose: Pose, happy: f32, accent: led::Color) {
+    fn paint_eyes(&self, (x, y): (f32, f32), size: f32, pose: Pose, frame: &Frame) {
         let mut canvas = self.surface.canvas();
         let D2D1_COLOR_F { r, g, b, a } = self.palette.get().back;
         canvas.back = [a, r * a, g * a, b * a].map(|part| part * 255.0);
-        led::paint(&mut canvas, (x * self.scale, y * self.scale), size * self.scale, pose, happy, accent);
+        let (middle, size) = ((x * self.scale, y * self.scale), size * self.scale);
+        match frame.pet {
+            Some(mood) => pet::paint(&mut canvas, middle, size, pose, mood, frame.accent),
+            None => led::paint_as(&mut canvas, middle, size, pose, frame.openness, frame.accent, frame.eye_style),
+        }
+    }
+
+    /// Draws a page of an ordinary window.
+    pub fn paint(
+        &self,
+        screen: HDC,
+        theme: Theme,
+        accent: led::Color,
+        items: &[Item],
+        hover: Option<usize>,
+        focus: Option<usize>,
+    ) -> Result<()> {
+        let mut colors = palette(theme);
+        colors.back.a = 1.0;
+        self.palette.set(colors);
+        let (width, height) = (self.surface.width as i32, self.surface.height as i32);
+        unsafe {
+            self.target.BindDC(self.surface.dc, &RECT { left: 0, top: 0, right: width, bottom: height })?;
+            self.target.BeginDraw();
+            self.target.Clear(Some(&colors.back));
+            self.items(items, 0.0, 1.0, hover, focus, accent);
+            self.target.EndDraw(None, None)?;
+            BitBlt(screen, 0, 0, width, height, Some(self.surface.dc), 0, 0, SRCCOPY)
+        }
+    }
+
+    fn items(
+        &self,
+        items: &[Item],
+        shift: f32,
+        alpha: f32,
+        hover: Option<usize>,
+        focus: Option<usize>,
+        accent: led::Color,
+    ) {
+        for (index, item) in items.iter().enumerate() {
+            self.item(item, shift, hover == Some(index), alpha, accent);
+        }
+        if let Some(item) = focus.and_then(|index| items.get(index)) {
+            let (left, top, right, bottom) = item.area;
+            let shape = outline_shape((left + shift, top, right + shift, bottom), 8.0);
+            unsafe {
+                self.brush.SetColor(&self.tint(accent));
+                self.target.DrawRoundedRectangle(&shape, &self.brush, 2.0, None);
+            }
+        }
     }
 
     fn edge(
@@ -246,8 +316,7 @@ impl Renderer {
         accent: led::Color,
     ) -> Result<()> {
         const REACH: f32 = 90.0;
-        let rect = D2D_RECT_F { left: left + 0.75, top: top + 0.75, right: right - 0.75, bottom: bottom - 0.75 };
-        let shape = D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius };
+        let shape = outline_shape((left, top, right, bottom), radius);
         let color = self.tint(accent);
         unsafe {
             let Some(place) = place else {
@@ -321,9 +390,7 @@ impl Renderer {
         if panel > 0.0 {
             // Laid out for the full size, and kept centred while the notch grows into it.
             let shift = (width - WIDTH) / 2.0;
-            for (index, item) in frame.items.iter().enumerate() {
-                self.item(item, shift, frame.hover == Some(index), panel, frame.accent);
-            }
+            self.items(&frame.items, shift, panel, frame.hover, frame.focus, frame.accent);
         }
     }
 
@@ -348,6 +415,21 @@ impl Renderer {
                 (&self.row, p.ink, None)
             }
             Look::Name => (&self.row, p.ink, None),
+            Look::Title => (&self.title, p.ink, None),
+            Look::Plain | Look::Chosen => {
+                if hover || item.look == Look::Chosen {
+                    self.fill(area, 8.0, if hover { p.hover } else { p.button }, alpha);
+                }
+                return self.text(&item.text, &self.row, (area.0 + 40.0, top, area.2, bottom), p.ink, alpha);
+            }
+            Look::Switch(on) => {
+                let (right, middle) = (area.2 - 6.0, (top + bottom) / 2.0);
+                let track = (right - 36.0, middle - 10.0, right, middle + 10.0);
+                self.fill(track, 10.0, if on { self.tint(accent) } else { p.hover }, alpha);
+                let knob = if on { right - 17.0 } else { right - 33.0 };
+                self.fill((knob, middle - 7.0, knob + 14.0, middle + 7.0), 7.0, if on { p.back } else { p.ink }, alpha);
+                return;
+            }
             Look::Small => return self.text(&item.text, &self.value_center, area, p.muted, alpha),
             Look::Day { selected, today, marked } => {
                 let color = if selected {
@@ -582,6 +664,12 @@ fn text_format(factory: &IDWriteFactory, font: PCWSTR, size: f32) -> Result<IDWr
         format.SetTrimming(&trimming, &factory.CreateEllipsisTrimmingSign(&format)?)?;
         Ok(format)
     }
+}
+
+/// A line along the edge, drawn just inside it.
+fn outline_shape((left, top, right, bottom): Area, radius: f32) -> D2D1_ROUNDED_RECT {
+    let rect = D2D_RECT_F { left: left + 0.75, top: top + 0.75, right: right - 0.75, bottom: bottom - 0.75 };
+    D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius }
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> D2D1_COLOR_F {

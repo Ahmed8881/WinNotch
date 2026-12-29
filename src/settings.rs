@@ -1,9 +1,6 @@
 //! Preferences, saved as `name=value` lines.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io,
-};
+use std::{collections::BTreeMap, io};
 
 use crate::store;
 
@@ -27,6 +24,33 @@ pub trait Choice: Copy + PartialEq + 'static {
     }
     fn parse(text: &str) -> Option<Self> {
         Self::ALL.iter().find(|(_, saved, _)| *saved == text).map(|(value, ..)| *value)
+    }
+}
+
+/// Any setting, whatever its type.
+pub trait Pick {
+    fn labels(&self) -> Vec<&'static str>;
+    fn chosen(&self) -> usize;
+    fn choose(&mut self, index: usize);
+    fn stored(&self) -> &'static str;
+    fn read(&mut self, text: &str);
+}
+
+impl<T: Choice> Pick for T {
+    fn labels(&self) -> Vec<&'static str> {
+        T::ALL.iter().map(|(.., label)| *label).collect()
+    }
+    fn chosen(&self) -> usize {
+        Choice::index(*self)
+    }
+    fn choose(&mut self, index: usize) {
+        *self = T::ALL.get(index).map_or(*self, |(value, ..)| *value);
+    }
+    fn stored(&self) -> &'static str {
+        Choice::saved(*self)
+    }
+    fn read(&mut self, text: &str) {
+        *self = T::parse(text).unwrap_or(*self);
     }
 }
 
@@ -216,8 +240,238 @@ impl Choice for Display {
         &[(Self::Main, "main", "Main"), (Self::Second, "second", "Second"), (Self::Third, "third", "Third")];
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Corners {
+    Square,
+    Normal,
+    Round,
+}
+
+impl Choice for Corners {
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Square, "square", "Square"), (Self::Normal, "normal", "Normal"), (Self::Round, "round", "Round")];
+}
+
+impl Corners {
+    pub fn radius(self) -> f32 {
+        match self {
+            Self::Square => 5.0,
+            Self::Normal => 16.0,
+            Self::Round => 24.0,
+        }
+    }
+}
+
+/// How much of the background covers what is behind it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Opacity {
+    Solid,
+    High,
+    Medium,
+    Low,
+}
+
+impl Choice for Opacity {
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Solid, "solid", "Solid"),
+        (Self::High, "high", "90%"),
+        (Self::Medium, "medium", "75%"),
+        (Self::Low, "low", "60%"),
+    ];
+}
+
+impl Opacity {
+    pub fn alpha(self) -> f32 {
+        match self {
+            Self::Solid => 1.0,
+            Self::High => 0.9,
+            Self::Medium => 0.75,
+            Self::Low => 0.6,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EyeStyle {
+    Robot,
+    Round,
+    Square,
+    Wide,
+}
+
+impl Choice for EyeStyle {
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Robot, "robot", "Robot"),
+        (Self::Round, "round", "Round"),
+        (Self::Square, "square", "Square"),
+        (Self::Wide, "wide", "Wide"),
+    ];
+}
+
+/// When copied text is dropped from the history.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Forget {
+    Never,
+    Hour,
+    Soon,
+    Off,
+}
+
+impl Choice for Forget {
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Never, "never", "When WinNotch closes"),
+        (Self::Hour, "hour", "After an hour"),
+        (Self::Soon, "soon", "After 10 minutes"),
+        (Self::Off, "off", "Keep no history"),
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Clock {
+    Windows,
+    Twelve,
+    Day,
+}
+
+impl Choice for Clock {
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Windows, "windows", "As Windows shows it"),
+        (Self::Twelve, "12", "12 hours"),
+        (Self::Day, "24", "24 hours"),
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Language {
+    Windows,
+    English,
+    German,
+    Spanish,
+    French,
+    Italian,
+    Portuguese,
+    Dutch,
+    Polish,
+    Turkish,
+    Russian,
+    Ukrainian,
+    Japanese,
+    Korean,
+    Chinese,
+    Hindi,
+}
+
+impl Choice for Language {
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Windows, "auto", "As Windows"),
+        (Self::English, "en", "English"),
+        (Self::German, "de", "Deutsch"),
+        (Self::Spanish, "es", "Español"),
+        (Self::French, "fr", "Français"),
+        (Self::Italian, "it", "Italiano"),
+        (Self::Portuguese, "pt", "Português"),
+        (Self::Dutch, "nl", "Nederlands"),
+        (Self::Polish, "pl", "Polski"),
+        (Self::Turkish, "tr", "Türkçe"),
+        (Self::Russian, "ru", "Русский"),
+        (Self::Ukrainian, "uk", "Українська"),
+        (Self::Japanese, "ja", "日本語"),
+        (Self::Korean, "ko", "한국어"),
+        (Self::Chinese, "zh", "简体中文"),
+        (Self::Hindi, "hi", "हिन्दी"),
+    ];
+}
+
+/// A page of the settings window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Page {
+    General,
+    Look,
+    Notch,
+    Alerts,
+    Privacy,
+    Backup,
+    About,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Setting {
+    Visibility,
+    Eyes,
+    EyeStyle,
+    Pet,
+    Accent,
+    Theme,
+    Opacity,
+    Outline,
+    Corners,
+    Shape,
+    Edge,
+    Size,
+    Display,
+    Hover,
+    Fullscreen,
+    Events,
+    GameStats,
+    Music,
+    Lyrics,
+    Timers,
+    ShowDate,
+    Seconds,
+    Clock,
+    Greetings,
+    Language,
+    ScreenTime,
+    Forget,
+    WeeklyBackup,
+    Alert(Alert),
+    /// These are not saved in the settings file.
+    Autostart,
+    /// The rule for the program in front.
+    App,
+    BackUp,
+    Restore,
+}
+
+/// Every saved setting: its name in the file, its page, and what the user reads.
+pub const FIELDS: &[(Setting, &str, Page, &str)] = &[
+    (Setting::Language, "language", Page::General, "Language"),
+    (Setting::Hover, "hover", Page::General, "Open with"),
+    (Setting::Clock, "clock", Page::General, "Clock"),
+    (Setting::Greetings, "greetings", Page::General, "Greet me"),
+    (Setting::Theme, "theme", Page::Look, "Theme"),
+    (Setting::Accent, "accent", Page::Look, "Colour"),
+    (Setting::Eyes, "eyes", Page::Look, "Robotic eyes"),
+    (Setting::EyeStyle, "eye_style", Page::Look, "Eye style"),
+    (Setting::Pet, "pet", Page::Look, "Pet instead of eyes"),
+    (Setting::Opacity, "opacity", Page::Look, "Background"),
+    (Setting::Outline, "outline", Page::Look, "Outline"),
+    (Setting::Edge, "edge", Page::Look, "Edge light"),
+    (Setting::Corners, "corners", Page::Look, "Corners"),
+    (Setting::Size, "size", Page::Look, "Size"),
+    (Setting::Visibility, "visibility", Page::Notch, "Show the notch"),
+    (Setting::Shape, "shape", Page::Notch, "Position"),
+    (Setting::Display, "display", Page::Notch, "Display"),
+    (Setting::Fullscreen, "hide_in_fullscreen", Page::Notch, "Hide in fullscreen"),
+    (Setting::Events, "events_when_hidden", Page::Notch, "Alerts while hidden"),
+    (Setting::GameStats, "game_stats", Page::Notch, "Stats over fullscreen apps"),
+    (Setting::Music, "music", Page::Notch, "Music on the notch"),
+    (Setting::Lyrics, "lyrics", Page::Notch, "Lyrics from lrclib.net"),
+    (Setting::Timers, "timers", Page::Notch, "Timers on the notch"),
+    (Setting::ShowDate, "show_date", Page::Notch, "Date on the notch"),
+    (Setting::Seconds, "seconds", Page::Notch, "Seconds on the notch"),
+    (Setting::Alert(Alert::Volume), "alert:volume", Page::Alerts, "Volume alerts"),
+    (Setting::Alert(Alert::Battery), "alert:battery", Page::Alerts, "Battery alerts"),
+    (Setting::Alert(Alert::Network), "alert:network", Page::Alerts, "Internet alerts"),
+    (Setting::Alert(Alert::Bluetooth), "alert:bluetooth", Page::Alerts, "Bluetooth alerts"),
+    (Setting::Alert(Alert::Copied), "alert:copied", Page::Alerts, "Copy alerts"),
+    (Setting::Forget, "forget", Page::Privacy, "Forget copied text"),
+    (Setting::ScreenTime, "screen_time", Page::Privacy, "Count screen time"),
+    (Setting::WeeklyBackup, "weekly_backup", Page::Backup, "Back up every week"),
+];
+
 /// Things that may take over the notch for a moment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Alert {
     Volume,
     Battery,
@@ -226,56 +480,89 @@ pub enum Alert {
     Copied,
 }
 
-impl Choice for Alert {
-    const ALL: &'static [(Self, &'static str, &'static str)] = &[
-        (Self::Volume, "volume", "Volume alerts"),
-        (Self::Battery, "battery", "Battery alerts"),
-        (Self::Network, "network", "Internet alerts"),
-        (Self::Bluetooth, "bluetooth", "Bluetooth alerts"),
-        (Self::Copied, "copied", "Copy alerts"),
-    ];
+impl Alert {
+    /// Identifies what is on the notch, so a new alert replaces the old one.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Volume => "volume",
+            Self::Battery => "battery",
+            Self::Network => "network",
+            Self::Bluetooth => "bluetooth",
+            Self::Copied => "copied",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub eyes: bool,
+    pub eye_style: EyeStyle,
+    pub pet: bool,
     pub visibility: Visibility,
     pub hide_in_fullscreen: bool,
+    pub events_when_hidden: bool,
     /// Show processor and memory use over fullscreen apps.
     pub game_stats: bool,
-    pub screen_time: bool,
+    pub music: bool,
     pub lyrics: bool,
+    pub timers: bool,
+    pub show_date: bool,
+    pub seconds: bool,
+    pub clock: Clock,
+    pub greetings: bool,
+    pub language: Language,
+    pub screen_time: bool,
+    pub forget: Forget,
+    pub weekly_backup: bool,
     pub hover: Hover,
     pub accent: Accent,
     pub theme: Theme,
+    pub opacity: Opacity,
+    pub outline: bool,
+    pub corners: Corners,
     pub shape: Shape,
     pub edge: Edge,
     pub size: Size,
     pub display: Display,
+    /// Which alerts are shown, in the order of `Alert`.
+    pub alerts: [bool; 5],
     /// By program file name, in lower case.
     pub apps: BTreeMap<String, AppRule>,
-    /// Alerts the user turned off.
-    pub muted: BTreeSet<Alert>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             eyes: true,
+            eye_style: EyeStyle::Robot,
+            pet: false,
             visibility: Visibility::Smart,
             hide_in_fullscreen: true,
+            events_when_hidden: true,
             game_stats: false,
-            screen_time: true,
+            music: true,
             lyrics: false,
+            timers: true,
+            show_date: false,
+            seconds: false,
+            clock: Clock::Windows,
+            greetings: true,
+            language: Language::Windows,
+            screen_time: true,
+            forget: Forget::Never,
+            weekly_backup: false,
             hover: Hover::Normal,
             accent: Accent::Cyan,
             theme: Theme::Black,
+            opacity: Opacity::Solid,
+            outline: false,
+            corners: Corners::Normal,
             shape: Shape::Bar,
             edge: Edge::Off,
             size: Size::Normal,
             display: Display::Main,
+            alerts: [true; 5],
             apps: BTreeMap::new(),
-            muted: BTreeSet::new(),
         }
     }
 }
@@ -283,6 +570,11 @@ impl Default for Settings {
 impl Settings {
     pub fn load() -> Self {
         Self::parse(&store::load(FILE))
+    }
+
+    /// Nothing has been saved yet.
+    pub fn is_new() -> bool {
+        store::folder().is_ok_and(|folder| !folder.join(FILE).exists())
     }
 
     pub fn save(&self) -> io::Result<()> {
@@ -301,68 +593,69 @@ impl Settings {
         }
     }
 
-    pub fn toggle_alert(&mut self, alert: Alert) {
-        if !self.muted.remove(&alert) {
-            self.muted.insert(alert);
-        }
+    /// `None` for the few that are kept elsewhere.
+    pub fn field(&mut self, setting: Setting) -> Option<&mut dyn Pick> {
+        Some(match setting {
+            Setting::Language => &mut self.language,
+            Setting::Hover => &mut self.hover,
+            Setting::Clock => &mut self.clock,
+            Setting::Greetings => &mut self.greetings,
+            Setting::Theme => &mut self.theme,
+            Setting::Accent => &mut self.accent,
+            Setting::Eyes => &mut self.eyes,
+            Setting::EyeStyle => &mut self.eye_style,
+            Setting::Pet => &mut self.pet,
+            Setting::Opacity => &mut self.opacity,
+            Setting::Outline => &mut self.outline,
+            Setting::Edge => &mut self.edge,
+            Setting::Corners => &mut self.corners,
+            Setting::Size => &mut self.size,
+            Setting::Visibility => &mut self.visibility,
+            Setting::Shape => &mut self.shape,
+            Setting::Display => &mut self.display,
+            Setting::Fullscreen => &mut self.hide_in_fullscreen,
+            Setting::Events => &mut self.events_when_hidden,
+            Setting::GameStats => &mut self.game_stats,
+            Setting::Music => &mut self.music,
+            Setting::Lyrics => &mut self.lyrics,
+            Setting::Timers => &mut self.timers,
+            Setting::ShowDate => &mut self.show_date,
+            Setting::Seconds => &mut self.seconds,
+            Setting::Forget => &mut self.forget,
+            Setting::ScreenTime => &mut self.screen_time,
+            Setting::WeeklyBackup => &mut self.weekly_backup,
+            Setting::Alert(alert) => &mut self.alerts[alert as usize],
+            Setting::Autostart | Setting::App | Setting::BackUp | Setting::Restore => return None,
+        })
+    }
+
+    pub fn shows(&self, alert: Alert) -> bool {
+        self.alerts[alert as usize]
     }
 
     fn parse(text: &str) -> Self {
-        fn set<T: Choice>(setting: &mut T, value: &str) {
-            *setting = T::parse(value).unwrap_or(*setting);
-        }
         let mut settings = Self::default();
         for (name, value) in text.lines().filter_map(|line| line.split_once('=')) {
-            let value = value.trim();
-            match name.trim() {
-                "eyes" => set(&mut settings.eyes, value),
-                "visibility" => set(&mut settings.visibility, value),
-                "hide_in_fullscreen" => set(&mut settings.hide_in_fullscreen, value),
-                "game_stats" => set(&mut settings.game_stats, value),
-                "screen_time" => set(&mut settings.screen_time, value),
-                "lyrics" => set(&mut settings.lyrics, value),
-                "hover" => set(&mut settings.hover, value),
-                "accent" => set(&mut settings.accent, value),
-                "theme" => set(&mut settings.theme, value),
-                "shape" => set(&mut settings.shape, value),
-                "edge" => set(&mut settings.edge, value),
-                "size" => set(&mut settings.size, value),
-                "display" => set(&mut settings.display, value),
-                name => {
-                    if let (Some(alert), "false") = (name.strip_prefix("alert:").and_then(Alert::parse), value) {
-                        settings.muted.insert(alert);
-                    }
-                    if let (Some(app), Some(rule)) = (name.strip_prefix("app:"), AppRule::parse(value)) {
-                        settings.set_rule(app, rule);
-                    }
-                }
+            let (name, value) = (name.trim(), value.trim());
+            if let (Some(app), Some(rule)) = (name.strip_prefix("app:"), AppRule::parse(value)) {
+                settings.set_rule(app, rule);
+            }
+            let known = FIELDS.iter().find(|(_, saved, ..)| *saved == name);
+            if let Some(field) = known.and_then(|(setting, ..)| settings.field(*setting)) {
+                field.read(value);
             }
         }
         settings
     }
 
     fn format(&self) -> String {
-        let saved = [
-            ("eyes", self.eyes.saved()),
-            ("visibility", self.visibility.saved()),
-            ("hide_in_fullscreen", self.hide_in_fullscreen.saved()),
-            ("game_stats", self.game_stats.saved()),
-            ("screen_time", self.screen_time.saved()),
-            ("lyrics", self.lyrics.saved()),
-            ("hover", self.hover.saved()),
-            ("accent", self.accent.saved()),
-            ("theme", self.theme.saved()),
-            ("shape", self.shape.saved()),
-            ("edge", self.edge.saved()),
-            ("size", self.size.saved()),
-            ("display", self.display.saved()),
-        ];
-        let mut text: String = saved.iter().map(|(name, value)| format!("{name}={value}\n")).collect();
-        for alert in &self.muted {
-            text += &format!("alert:{}=false\n", alert.saved());
-        }
+        let mut copy = self.clone();
+        let line = |(setting, name, ..): &(Setting, &str, Page, &str)| {
+            copy.field(*setting).map(|field| format!("{name}={}\n", field.stored()))
+        };
+        let mut text: String = FIELDS.iter().filter_map(line).collect();
         for (app, rule) in &self.apps {
-            text += &format!("app:{app}={}\n", rule.saved());
+            text += &format!("app:{app}={}\n", Choice::saved(*rule));
         }
         text
     }
@@ -373,26 +666,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_trips() {
-        let mut settings = Settings {
-            eyes: false,
-            visibility: Visibility::Hidden,
-            hide_in_fullscreen: false,
-            game_stats: true,
-            screen_time: false,
-            lyrics: true,
-            hover: Hover::Click,
-            accent: Accent::Violet,
-            theme: Theme::Ivory,
-            shape: Shape::Pill,
-            edge: Edge::Moving,
-            size: Size::Large,
-            display: Display::Second,
-            ..Settings::default()
-        };
+    fn every_setting_round_trips() {
+        let mut settings = Settings::default();
+        for (setting, name, ..) in FIELDS {
+            let field = settings.field(*setting).unwrap();
+            let (before, count) = (field.chosen(), field.labels().len());
+            field.choose((before + 1) % count);
+            assert_ne!(field.chosen(), before, "{name}");
+        }
         settings.set_rule("game.exe", AppRule::Hide);
-        settings.toggle_alert(Alert::Volume);
         assert_eq!(Settings::parse(&settings.format()), settings);
+        assert_eq!(settings.format().lines().count(), FIELDS.len() + 1);
     }
 
     #[test]

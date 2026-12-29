@@ -2,9 +2,13 @@
 
 use std::{fs, io, path::PathBuf};
 
-fn path(name: &str) -> io::Result<PathBuf> {
+pub fn folder() -> io::Result<PathBuf> {
     let folder = std::env::var_os("APPDATA").ok_or(io::ErrorKind::NotFound)?;
-    Ok(PathBuf::from(folder).join("WinNotch").join(name))
+    Ok(PathBuf::from(folder).join("WinNotch"))
+}
+
+fn path(name: &str) -> io::Result<PathBuf> {
+    Ok(folder()?.join(name))
 }
 
 /// Empty when there is no file yet.
