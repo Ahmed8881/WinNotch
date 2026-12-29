@@ -49,6 +49,11 @@ impl Eyes {
         eyes
     }
 
+    /// Shut, and about to open.
+    pub fn waking(now: u64) -> Self {
+        Self { blink_at: now.saturating_sub(BLINK_MS / 2), ..Self::new(now) }
+    }
+
     /// `pointer` is the offset from the eyes, in pixels at 100% scale.
     pub fn update(&mut self, pointer: (f32, f32), now: u64) -> Pose {
         if pointer != self.pointer {
