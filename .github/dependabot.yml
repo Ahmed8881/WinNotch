@@ -3,6 +3,8 @@ updates:
   - package-ecosystem: cargo
     directory: /
     schedule: { interval: monthly }
+    # These only work together.
+    groups: { windows: { patterns: ["windows*"] } }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
