@@ -182,19 +182,20 @@ impl Choice for Theme {
         (Self::Light, "light", "Light"),
         (Self::Silver, "silver", "Silver"),
         (Self::Ivory, "ivory", "Ivory"),
-        (Self::Glass, "glass", "Clear glass"),
+        (Self::Glass, "glass", "Liquid glass"),
     ];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
+    Notch,
     Bar,
     Pill,
 }
 
 impl Choice for Shape {
     const ALL: &'static [(Self, &'static str, &'static str)] =
-        &[(Self::Bar, "bar", "At the edge"), (Self::Pill, "pill", "Floating")];
+        &[(Self::Notch, "notch", "Notch"), (Self::Bar, "bar", "Line"), (Self::Pill, "pill", "Island")];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -317,12 +318,12 @@ pub enum EyeStyle {
 impl Choice for EyeStyle {
     const ALL: &'static [(Self, &'static str, &'static str)] = &[
         (Self::Robot, "robot", "Robot"),
-        (Self::Round, "round", "Round"),
-        (Self::Square, "square", "Square"),
-        (Self::Wide, "wide", "Wide"),
         (Self::Toy, "toy", "Toy"),
         (Self::Amber, "amber", "Amber"),
         (Self::Cat, "cat", "Cat"),
+        (Self::Round, "round", "Round"),
+        (Self::Square, "square", "Square"),
+        (Self::Wide, "wide", "Wide"),
     ];
 }
 
@@ -511,6 +512,72 @@ impl Choice for Face {
         &[(Self::Digital, "digital", "Digital"), (Self::Analog, "analog", "Analog")];
 }
 
+/// How the notch opens and closes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Motion {
+    Smooth,
+    Bouncy,
+    Quick,
+    Still,
+}
+
+impl Choice for Motion {
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Smooth, "smooth", "Smooth"),
+        (Self::Bouncy, "bouncy", "Bouncy"),
+        (Self::Quick, "quick", "Quick"),
+        (Self::Still, "still", "None"),
+    ];
+}
+
+/// How wide the resting notch is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Width {
+    Compact,
+    Wide,
+    Narrow,
+    Fit,
+}
+
+impl Choice for Width {
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Compact, "compact", "Compact"),
+        (Self::Wide, "wide", "Wide"),
+        (Self::Narrow, "narrow", "Narrow"),
+        (Self::Fit, "fit", "Automatic"),
+    ];
+}
+
+/// Where the time and battery are on the resting notch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Rest {
+    Corners,
+    Center,
+}
+
+impl Choice for Rest {
+    const ALL: &'static [(Self, &'static str, &'static str)] =
+        &[(Self::Corners, "corners", "Corners"), (Self::Center, "center", "Center")];
+}
+
+/// Opens the notch from anywhere.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Keys {
+    WinAltN,
+    CtrlAltN,
+    CtrlShiftSpace,
+    Off,
+}
+
+impl Choice for Keys {
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::WinAltN, "win_alt_n", "Win+Alt+N"),
+        (Self::CtrlAltN, "ctrl_alt_n", "Ctrl+Alt+N"),
+        (Self::CtrlShiftSpace, "ctrl_shift_space", "Ctrl+Shift+Space"),
+        (Self::Off, "off", "Off"),
+    ];
+}
+
 /// A page of the settings window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Page {
@@ -556,6 +623,14 @@ pub enum Setting {
     Face,
     Clock,
     Greetings,
+    Festivals,
+    Motion,
+    TabMotion,
+    Width,
+    Rest,
+    Keys,
+    ShowBattery,
+    Beside,
     Water,
     Breaks,
     ShowCopied,
@@ -564,8 +639,14 @@ pub enum Setting {
     Forget,
     WeeklyBackup,
     Alert(Alert),
+    /// Any text, unlike the others.
+    Name,
+    /// Eyes, a pet or neither.
+    Friend,
     /// These are not saved in the settings file.
     Autostart,
+    Degrees,
+    Hello,
     /// The rule for the program in front.
     App,
     BackUp,
@@ -575,14 +656,14 @@ pub enum Setting {
 /// Every saved setting: its name in the file, its page, and what the user reads.
 pub const FIELDS: &[(Setting, &str, Page, &str)] = &[
     (Setting::Language, "language", Page::General, "Language"),
-    (Setting::Hover, "hover", Page::General, "Open with"),
     (Setting::Clock, "clock", Page::General, "Clock"),
     (Setting::Face, "face", Page::General, "Clock face"),
-    (Setting::Greetings, "greetings", Page::General, "Greet me"),
+    (Setting::Keys, "keys", Page::General, "Shortcut"),
     (Setting::Theme, "theme", Page::Look, "Theme"),
     (Setting::Accent, "accent", Page::Look, "Colour"),
     (Setting::Eyes, "eyes", Page::Companion, "Robotic eyes"),
     (Setting::EyeStyle, "eye_style", Page::Companion, "Eye style"),
+    (Setting::Beside, "beside", Page::Companion, "Time next to the eyes"),
     (Setting::Pet, "pet", Page::Companion, "Pet instead of eyes"),
     (Setting::Kind, "kind", Page::Companion, "Which pet"),
     (Setting::OwnColours, "own_colours", Page::Companion, "Pet in its own colours"),
@@ -591,10 +672,15 @@ pub const FIELDS: &[(Setting, &str, Page, &str)] = &[
     (Setting::Outline, "outline", Page::Look, "Outline"),
     (Setting::Edge, "edge", Page::Look, "Edge light"),
     (Setting::EdgeSpeed, "edge_speed", Page::Look, "Edge light speed"),
-    (Setting::Corners, "corners", Page::Look, "Corners"),
-    (Setting::Size, "size", Page::Look, "Size"),
     (Setting::Visibility, "visibility", Page::Notch, "Show the notch"),
-    (Setting::Shape, "shape", Page::Notch, "Position"),
+    (Setting::Shape, "shape", Page::Notch, "Style"),
+    (Setting::Corners, "corners", Page::Notch, "Corners"),
+    (Setting::Width, "width", Page::Notch, "Width"),
+    (Setting::Size, "size", Page::Notch, "Size"),
+    (Setting::Rest, "rest", Page::Notch, "Resting layout"),
+    (Setting::Hover, "hover", Page::Notch, "Open with"),
+    (Setting::Motion, "motion", Page::Notch, "Opening animation"),
+    (Setting::TabMotion, "tab_motion", Page::Notch, "Tab animations"),
     (Setting::Display, "display", Page::Notch, "Display"),
     (Setting::Fullscreen, "hide_in_fullscreen", Page::Notch, "Hide in fullscreen"),
     (Setting::Events, "events_when_hidden", Page::Notch, "Alerts while hidden"),
@@ -603,8 +689,11 @@ pub const FIELDS: &[(Setting, &str, Page, &str)] = &[
     (Setting::Lyrics, "lyrics", Page::Notch, "Lyrics from lrclib.net"),
     (Setting::Timers, "timers", Page::Notch, "Timers on the notch"),
     (Setting::ShowTime, "show_time", Page::Notch, "Time on the notch"),
+    (Setting::ShowBattery, "show_battery", Page::Notch, "Battery on the notch"),
     (Setting::ShowDate, "show_date", Page::Notch, "Date on the notch"),
     (Setting::Seconds, "seconds", Page::Notch, "Seconds on the notch"),
+    (Setting::Greetings, "greetings", Page::Notch, "Greet me"),
+    (Setting::Festivals, "festivals", Page::Notch, "Festival greetings"),
     (Setting::Alert(Alert::Volume), "alert:volume", Page::Alerts, "Volume alerts"),
     (Setting::Alert(Alert::Battery), "alert:battery", Page::Alerts, "Battery alerts"),
     (Setting::Alert(Alert::Network), "alert:network", Page::Alerts, "Internet alerts"),
@@ -618,6 +707,67 @@ pub const FIELDS: &[(Setting, &str, Page, &str)] = &[
     (Setting::ScreenTime, "screen_time", Page::Privacy, "Count screen time"),
     (Setting::WeeklyBackup, "weekly_backup", Page::Backup, "Back up every week"),
 ];
+
+/// A sentence about a setting, or nothing when its name says it all.
+pub fn about(setting: Setting) -> &'static str {
+    match setting {
+        Setting::Autostart => "WinNotch is ready each time you sign in.",
+        Setting::Language => "Menus, settings and messages.",
+        Setting::Keys => "Opens or closes the notch from anywhere. Arrow keys work inside.",
+        Setting::Clock => "On the notch, on the home page and in the world clocks.",
+        Setting::Face => "How the time looks on the home page.",
+        Setting::Degrees => "Temperature and wind in the forecast.",
+        Setting::Name => "Used in greetings, such as when you sign in. It stays on this PC.",
+        Setting::Hello => "Shows it on the notch now.",
+        Setting::Greetings => "A short hello when you sign in and in each part of the day.",
+        Setting::Festivals => "Something nicer on special days.",
+        Setting::Theme => "Colours of the notch and of this window.",
+        Setting::Accent => "Eyes, switches on the notch, and the edge light.",
+        Setting::Opacity => "How much of what is behind the notch shows through.",
+        Setting::Outline => "A thin line around the notch.",
+        Setting::Edge => "Light along the edge of the notch.",
+        Setting::EdgeSpeed => "For lights that move or breathe.",
+        Setting::Friend => "Who lives on the notch.",
+        Setting::EyeStyle => "They all follow your pointer, blink and look around.",
+        Setting::Beside => "Otherwise the eyes have the notch to themselves until something happens.",
+        Setting::Kind => "It watches your pointer and dozes off when you leave.",
+        Setting::OwnColours => "Turn this off to dye it in your colour.",
+        Setting::Talk => "A few kind words now and then.",
+        Setting::Visibility => "When the notch is on screen.",
+        Setting::Shape => "The outline of the notch.",
+        Setting::Corners => "How round the lower corners are.",
+        Setting::Size => "Everything on the notch grows or shrinks.",
+        Setting::Width => "How far the resting notch reaches. Longer messages still get the room they need.",
+        Setting::Rest => "Where the time and battery are.",
+        Setting::Hover => "Point at the notch to open it, or click it on purpose.",
+        Setting::Motion => "How the notch opens and closes.",
+        Setting::TabMotion => "Pages slide in when you change tabs.",
+        Setting::Display => "Which screen the notch is on.",
+        Setting::Fullscreen => "Out of the way of films and games.",
+        Setting::Events => "When the notch is hidden, it comes out briefly for alerts.",
+        Setting::GameStats => "Processor and memory while something fills the screen.",
+        Setting::Music => "The song that is playing.",
+        Setting::Lyrics => "Sends the song and artist to lrclib.net to find the words.",
+        Setting::Timers => "Time left while a timer runs.",
+        Setting::ShowBattery => "Green while charging, red when low.",
+        Setting::Alert(Alert::Volume) => "A level when you change the volume.",
+        Setting::Alert(Alert::Battery) => "Charger in or out, and a low battery.",
+        Setting::Alert(Alert::Network) => "When the internet goes or comes back.",
+        Setting::Alert(Alert::Bluetooth) => "When a device connects or leaves.",
+        Setting::Alert(Alert::Copied) => "Each time you copy text.",
+        Setting::ShowCopied => "Shows the start of the text, not just that it was copied.",
+        Setting::Alert(Alert::Screenshot) => "Each time you take one.",
+        Setting::Water => "A glass on the notch. Count them on the timer page.",
+        Setting::Breaks => "Being away from the PC counts as a break.",
+        Setting::Forget => "Copied text is kept in memory only, never on disk.",
+        Setting::ScreenTime => "Counted on this PC and never sent.",
+        Setting::WeeklyBackup => "Settings and notes, in Documents.",
+        Setting::BackUp => "Saves settings and notes in Documents.",
+        Setting::Restore => "Puts back the newest one.",
+        Setting::App => "A rule for the program you used last.",
+        Setting::Eyes | Setting::Pet | Setting::ShowTime | Setting::ShowDate | Setting::Seconds => "",
+    }
+}
 
 /// Things that may take over the notch for a moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -670,6 +820,17 @@ pub struct Settings {
     pub seconds: bool,
     pub clock: Clock,
     pub greetings: bool,
+    pub festivals: bool,
+    /// What to call the user; may be empty.
+    pub name: String,
+    pub motion: Motion,
+    pub tab_motion: bool,
+    pub width: Width,
+    pub rest: Rest,
+    pub keys: Keys,
+    pub show_battery: bool,
+    /// Time and battery stay when there are eyes or a pet.
+    pub beside: bool,
     pub language: Language,
     pub screen_time: bool,
     pub forget: Forget,
@@ -716,6 +877,15 @@ impl Default for Settings {
             seconds: false,
             clock: Clock::Windows,
             greetings: true,
+            festivals: true,
+            name: String::new(),
+            motion: Motion::Smooth,
+            tab_motion: true,
+            width: Width::Compact,
+            rest: Rest::Corners,
+            keys: Keys::WinAltN,
+            show_battery: true,
+            beside: false,
             language: Language::Windows,
             screen_time: true,
             forget: Forget::Never,
@@ -726,7 +896,7 @@ impl Default for Settings {
             opacity: Opacity::Solid,
             outline: false,
             corners: Corners::Normal,
-            shape: Shape::Bar,
+            shape: Shape::Notch,
             edge: Edge::Off,
             size: Size::Normal,
             display: Display::Main,
@@ -762,6 +932,10 @@ impl Settings {
         }
     }
 
+    pub fn is_light(&self) -> bool {
+        matches!(self.theme, Theme::Light | Theme::Silver | Theme::Ivory)
+    }
+
     /// `None` for the few that are kept elsewhere.
     pub fn field(&mut self, setting: Setting) -> Option<&mut dyn Pick> {
         Some(match setting {
@@ -769,6 +943,14 @@ impl Settings {
             Setting::Hover => &mut self.hover,
             Setting::Clock => &mut self.clock,
             Setting::Greetings => &mut self.greetings,
+            Setting::Festivals => &mut self.festivals,
+            Setting::Motion => &mut self.motion,
+            Setting::TabMotion => &mut self.tab_motion,
+            Setting::Width => &mut self.width,
+            Setting::Rest => &mut self.rest,
+            Setting::Keys => &mut self.keys,
+            Setting::ShowBattery => &mut self.show_battery,
+            Setting::Beside => &mut self.beside,
             Setting::Theme => &mut self.theme,
             Setting::Accent => &mut self.accent,
             Setting::Eyes => &mut self.eyes,
@@ -803,7 +985,14 @@ impl Settings {
             Setting::ScreenTime => &mut self.screen_time,
             Setting::WeeklyBackup => &mut self.weekly_backup,
             Setting::Alert(alert) => &mut self.alerts[alert as usize],
-            Setting::Autostart | Setting::App | Setting::BackUp | Setting::Restore => return None,
+            Setting::Name
+            | Setting::Friend
+            | Setting::Degrees
+            | Setting::Hello
+            | Setting::Autostart
+            | Setting::App
+            | Setting::BackUp
+            | Setting::Restore => return None,
         })
     }
 
@@ -817,6 +1006,9 @@ impl Settings {
             let (name, value) = (name.trim(), value.trim());
             if let (Some(app), Some(rule)) = (name.strip_prefix("app:"), AppRule::parse(value)) {
                 settings.set_rule(app, rule);
+            }
+            if name == "name" {
+                settings.name = value.into();
             }
             let known = FIELDS.iter().find(|(_, saved, ..)| *saved == name);
             if let Some(field) = known.and_then(|(setting, ..)| settings.field(*setting)) {
@@ -832,6 +1024,9 @@ impl Settings {
             copy.field(*setting).map(|field| format!("{name}={}\n", field.stored()))
         };
         let mut text: String = FIELDS.iter().filter_map(line).collect();
+        if !self.name.trim().is_empty() {
+            text += &format!("name={}\n", self.name.trim());
+        }
         for (app, rule) in &self.apps {
             text += &format!("app:{app}={}\n", Choice::saved(*rule));
         }
@@ -853,8 +1048,9 @@ mod tests {
             assert_ne!(field.chosen(), before, "{name}");
         }
         settings.set_rule("game.exe", AppRule::Hide);
+        settings.name = "Zoë = me".into();
         assert_eq!(Settings::parse(&settings.format()), settings);
-        assert_eq!(settings.format().lines().count(), FIELDS.len() + 1);
+        assert_eq!(settings.format().lines().count(), FIELDS.len() + 2);
     }
 
     #[test]

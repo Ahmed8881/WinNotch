@@ -125,3 +125,33 @@ Never|Nie|Nunca|Jamais|Mai|Nunca|Nooit|Nigdy|Hiçbir zaman|Никогда|Нік
 Screenshot taken|Bildschirmfoto erstellt|Captura hecha|Capture prise|Schermata acquisita|Captura feita|Schermafbeelding gemaakt|Zrobiono zrzut ekranu|Ekran görüntüsü alındı|Снимок экрана сделан|Знімок екрана зроблено|スクリーンショットを撮りました|스크린샷 찍음|已截图|स्क्रीनशॉट लिया
 Picture copied|Bild kopiert|Imagen copiada|Image copiée|Immagine copiata|Imagem copiada|Afbeelding gekopieerd|Skopiowano obraz|Resim kopyalandı|Изображение скопировано|Зображення скопійовано|画像をコピーしました|이미지 복사됨|已复制图片|चित्र कॉपी हुआ
 Time for a break|Zeit für eine Pause|Hora de descansar|C'est l'heure de la pause|È ora di una pausa|Hora de uma pausa|Tijd voor een pauze|Czas na przerwę|Mola zamanı|Время отдохнуть|Час відпочити|休憩しましょう|쉴 시간|该休息了|विराम का समय
+Shortcut|Tastenkürzel|Atajo|Raccourci|Scorciatoia|Atalho|Sneltoets|Skrót|Kısayol|Сочетание клавиш|Сполучення клавіш|ショートカット|단축키|快捷键|शॉर्टकट
+Style|Stil|Estilo|Style|Stile|Estilo|Stijl|Styl|Stil|Стиль|Стиль|スタイル|스타일|样式|शैली
+Line|Linie|Línea|Ligne|Linea|Linha|Lijn|Linia|Çizgi|Линия|Лінія|ライン|라인|线条|रेखा
+Island|Insel|Isla|Île|Isola|Ilha|Eiland|Wyspa|Ada|Остров|Острів|アイランド|아일랜드|灵动岛|द्वीप
+Resting layout|Anordnung in Ruhe|Disposición en reposo|Disposition au repos|Disposizione a riposo|Disposição em repouso|Indeling in rust|Układ w spoczynku|Bekleme düzeni|Вид в покое|Вигляд у спокої|待機時の配置|대기 배치|静止布局|विश्राम लेआउट
+Center|Mitte|Centro|Centre|Centro|Centro|Midden|Środek|Orta|По центру|По центру|中央|가운데|居中|बीच में
+Opening animation|Öffnungsanimation|Animación de apertura|Animation d'ouverture|Animazione di apertura|Animação de abertura|Openingsanimatie|Animacja otwierania|Açılış animasyonu|Анимация открытия|Анімація відкриття|開くアニメーション|열기 애니메이션|打开动画|खुलने का एनिमेशन
+Tab animations|Tab-Animationen|Animaciones de pestañas|Animations des onglets|Animazioni delle schede|Animações dos separadores|Tabanimaties|Animacje kart|Sekme animasyonları|Анимация вкладок|Анімація вкладок|タブのアニメーション|탭 애니메이션|标签动画|टैब एनिमेशन
+Smooth|Sanft|Suave|Fluide|Fluida|Suave|Vloeiend|Płynna|Yumuşak|Плавная|Плавна|なめらか|부드럽게|平滑|सहज
+Bouncy|Federnd|Con rebote|Rebondie|Elastica|Elástica|Verend|Sprężysta|Yaylı|Упругая|Пружна|はずむ|통통 튀게|弹性|उछाल
+Quick|Schnell|Rápida|Rapide|Rapida|Rápida|Snel|Szybka|Hızlı|Быстрая|Швидка|すばやい|빠르게|快速|तेज़
+Battery on the notch|Akku im Notch|Batería en el notch|Batterie sur l'encoche|Batteria sul notch|Bateria no notch|Batterij op de notch|Bateria na notchu|Çentikte pil|Батарея на вырезе|Батарея на вирізі|ノッチにバッテリー|노치에 배터리|刘海显示电量|नॉच पर बैटरी
+Festival greetings|Grüße an Festtagen|Saludos festivos|Vœux de fête|Auguri per le feste|Saudações festivas|Feestdagwensen|Życzenia świąteczne|Bayram selamları|Праздничные приветствия|Святкові вітання|祝日のあいさつ|명절 인사|节日问候|त्योहार की शुभकामनाएँ
+Time next to the eyes|Uhrzeit neben den Augen|Hora junto a los ojos|Heure à côté des yeux|Ora accanto agli occhi|Hora ao lado dos olhos|Tijd naast de ogen|Godzina obok oczu|Gözlerin yanında saat|Время рядом с глазами|Час поруч з очима|目の横に時刻|눈 옆에 시간|眼睛旁显示时间|आँखों के पास समय
+Hello|Hallo|Hola|Bonjour|Ciao|Olá|Hallo|Cześć|Merhaba|Привет|Привіт|こんにちは|안녕하세요|你好|नमस्ते
+Your name|Dein Name|Tu nombre|Votre nom|Il tuo nome|O seu nome|Je naam|Twoje imię|Adın|Ваше имя|Ваше ім'я|あなたの名前|이름|你的名字|आपका नाम
+Preview greeting|Begrüßung ansehen|Ver el saludo|Aperçu de l'accueil|Anteprima del saluto|Pré-visualizar saudação|Begroeting bekijken|Podgląd powitania|Selamı önizle|Показать приветствие|Показати привітання|あいさつを試す|인사 미리보기|预览问候|अभिवादन देखें
+Preview|Ansehen|Ver|Aperçu|Anteprima|Pré-visualizar|Bekijken|Podgląd|Önizle|Показать|Показати|試す|미리보기|预览|देखें
+Weather units|Wettereinheiten|Unidades del tiempo|Unités météo|Unità meteo|Unidades do tempo|Weereenheden|Jednostki pogody|Hava birimleri|Единицы погоды|Одиниці погоди|天気の単位|날씨 단위|天气单位|मौसम की इकाइयाँ
+Companion|Begleiter|Compañero|Compagnon|Compagno|Companheiro|Metgezel|Towarzysz|Yoldaş|Спутник|Супутник|相棒|친구|伙伴|साथी
+Eyes|Augen|Ojos|Yeux|Occhi|Olhos|Ogen|Oczy|Gözler|Глаза|Очі|目|눈|眼睛|आँखें
+Pet|Haustier|Mascota|Animal|Animaletto|Mascote|Huisdier|Zwierzak|Evcil hayvan|Питомец|Улюбленець|ペット|펫|宠物|पालतू
+Appearance|Aussehen|Apariencia|Apparence|Aspetto|Aparência|Uiterlijk|Wygląd|Görünüm|Внешний вид|Вигляд|外観|모양|外观|रूप
+Nothing found|Nichts gefunden|Nada encontrado|Aucun résultat|Nessun risultato|Nada encontrado|Niets gevonden|Nic nie znaleziono|Bir şey bulunamadı|Ничего не найдено|Нічого не знайдено|見つかりません|찾을 수 없음|未找到|कुछ नहीं मिला
+Report a problem|Problem melden|Informar de un problema|Signaler un problème|Segnala un problema|Comunicar um problema|Probleem melden|Zgłoś problem|Sorun bildir|Сообщить о проблеме|Повідомити про проблему|問題を報告|문제 신고|报告问题|समस्या बताएँ
+Compact|Kompakt|Compacto|Compact|Compatto|Compacto|Compact|Zwarty|Kompakt|Компактный|Компактний|コンパクト|컴팩트|紧凑|संक्षिप्त
+Wide|Breit|Ancho|Large|Largo|Largo|Breed|Szeroki|Geniş|Широкий|Широкий|ワイド|넓게|宽|चौड़ा
+Narrow|Schmal|Estrecho|Étroit|Stretto|Estreito|Smal|Wąski|Dar|Узкий|Вузький|細い|좁게|窄|संकरा
+Automatic|Automatisch|Automático|Automatique|Automatico|Automático|Automatisch|Automatyczny|Otomatik|Автоматически|Автоматично|自動|자동|自动|स्वचालित
+Width|Breite|Ancho|Largeur|Larghezza|Largura|Breedte|Szerokość|Genişlik|Ширина|Ширина|幅|너비|宽度|चौड़ाई
