@@ -11,9 +11,12 @@ use windows::{
 
 use crate::{
     eyes::Pose,
-    led::{Canvas, Color, HALF},
+    led::{Canvas, Color},
     settings::Kind,
 };
+
+/// Half the size of the area a pet moves in, at scale 1.
+pub const HALF: (f32, f32) = (25.0, 11.0);
 
 /// Turned from left to right with open eyes, the same with closed eyes, then the faces.
 const OPEN: usize = 9;

@@ -1,4 +1,4 @@
-//! Paints the robotic eyes straight into pixels.
+//! Paints the eyes straight into pixels.
 //!
 //! Direct2D costs about 0.6 ms per frame however little it draws. The eyes move many times a
 //! second, so they skip it.
@@ -6,17 +6,18 @@
 use crate::{eyes::Pose, settings::EyeStyle};
 
 pub type Color = [f32; 3];
-const VISOR: Color = [16.0, 24.0, 32.0];
 
-/// Half the size of the visor, at scale 1.
-pub const HALF: (f32, f32) = (25.0, 11.0);
-const GLOW: f32 = 3.0;
+/// Half the size of the area the eyes move in, at scale 1.
+pub const HALF: (f32, f32) = (30.0, 13.0);
+const GLOW: f32 = 2.5;
+/// Lifelike eyes are described for a ball of radius 6.
+const BALL: f32 = 1.45;
 
 pub struct Canvas<'a> {
     /// `0xAARRGGBB` with the colour already multiplied by alpha, row by row.
     pub pixels: &'a mut [u32],
     pub width: usize,
-    /// What is behind the visor, like a pixel, each part from 0 to 255: alpha, red, green, blue.
+    /// What is behind the eyes, like a pixel, each part from 0 to 255: alpha, red, green, blue.
     pub back: [f32; 4],
 }
 
@@ -24,65 +25,57 @@ pub const BLACK: [f32; 4] = [255.0, 0.0, 0.0, 0.0];
 
 /// `x` and `y` are the middle of the eyes in pixels and `scale` is pixels per unit.
 /// `happy` runs from 0 to 1 and raises the lower lids, leaving two arches.
-pub fn paint(canvas: &mut Canvas, (x, y): (f32, f32), scale: f32, pose: Pose, happy: f32, led: Color) {
-    paint_as(canvas, (x, y), scale, pose, happy, led, EyeStyle::Robot);
-}
-
-pub fn paint_as(
+/// There is nothing behind the eyes: they sit right on the notch.
+pub fn paint(
     canvas: &mut Canvas,
     (x, y): (f32, f32),
     scale: f32,
     pose: Pose,
     happy: f32,
-    led: Color,
+    color: Color,
     style: EyeStyle,
 ) {
     let height = canvas.pixels.len() / canvas.width;
     let (half_w, half_h) = (HALF.0 * scale, HALF.1 * scale);
-    let (width, tall, round) = match style {
-        EyeStyle::Robot => (4.5, 6.5, 4.0),
-        EyeStyle::Round => (5.5, 5.5, 5.5),
-        EyeStyle::Square => (5.0, 5.0, 1.0),
-        EyeStyle::Wide => (7.0, 3.5, 3.0),
-        EyeStyle::Toy | EyeStyle::Amber | EyeStyle::Cat => (6.0, 6.5, 6.0),
+    // Half the width and height of an eye, its corners, and how far it is from the middle.
+    let (width, tall, round, apart) = match style {
+        EyeStyle::Pill => (4.1, 9.1, 4.1, 13.2),
+        EyeStyle::Round => (7.0, 7.0, 7.0, 13.0),
+        EyeStyle::Square => (6.5, 6.5, 1.6, 13.0),
+        EyeStyle::Wide => (8.5, 4.2, 4.0, 14.0),
+        EyeStyle::Toy | EyeStyle::Amber | EyeStyle::Cat => (6.0 * BALL, 6.3 * BALL, 6.0 * BALL, 14.5),
     };
     let lifelike = matches!(style, EyeStyle::Toy | EyeStyle::Amber | EyeStyle::Cat);
+    // An eyeball stays where it is and turns.
+    let (turn_x, turn_y) = if lifelike { (0.0, 0.0) } else { (pose.x * 4.1, pose.y * 2.9) };
     let eye_h = (tall * (1.0 - pose.lid)).max(0.7) * scale;
     let eye_w = width * scale;
     let radius = eye_h.min(round * scale);
-    let eye_y = pose.y * 2.0 * scale;
-    let lower_lid = half_h + (eye_y + eye_h * 0.3 - half_h) * happy;
+    let eye_y = turn_y * scale;
+    // A cheek pushes up from below: a circle, so what is left of the eye is an arch.
+    let cheek = 14.0 * scale;
+    let cheek_y = eye_y + eye_h + cheek - eye_h * 1.15 * happy;
 
     let span = |middle: f32, half: f32, limit: usize| {
         ((middle - half).floor().max(0.0) as usize)..((middle + half).ceil().max(0.0) as usize).min(limit)
     };
     for row in span(y, half_h, height) {
         let dy = row as f32 + 0.5 - y;
-        let lid = coverage(dy - lower_lid);
         for column in span(x, half_w, canvas.width) {
-            let dx = column as f32 + 0.5 - x;
-            let visor = coverage(rounded(dx, dy, half_w, half_h, 9.0 * scale));
             // The two eyes mirror each other around where they are looking.
-            let from_eye = (dx - pose.x * 5.0 * scale).abs() - 9.0 * scale;
+            let dx = column as f32 + 0.5 - x - turn_x * scale;
+            let from_eye = dx.abs() - apart * scale;
             let distance = rounded(from_eye, dy - eye_y, eye_w, eye_h, radius);
-            let glow = (1.0 - distance / (GLOW * scale)).clamp(0.0, 1.0);
-            let look = (from_middle(dx, pose, scale), (dy - eye_y) / scale);
+            let lid = if happy > 0.0 { 1.0 - coverage(from_eye.hypot(dy - cheek_y) - cheek) } else { 1.0 };
+            let look = (from_eye * dx.signum() / scale / BALL, dy / scale / BALL);
             let (color, glow) = match iris(style, look, pose) {
                 Some(color) => (color, 0.0),
-                None => (led, glow),
+                None => (color, (1.0 - distance / (GLOW * scale)).clamp(0.0, 1.0)),
             };
-            let light = coverage(distance).max(glow * glow * 0.4) * lid;
-            // Only lights need a dark screen behind them.
-            let visor = if lifelike { light } else { visor };
-            canvas.pixels[row * canvas.width + column] = blend(light, visor, color, canvas.back);
+            let light = coverage(distance).max(glow * glow * 0.12) * lid;
+            canvas.pixels[row * canvas.width + column] = blend(light, color, canvas.back);
         }
     }
-}
-
-/// How far right of the middle of its own eye a pixel is, at scale 1.
-fn from_middle(dx: f32, pose: Pose, scale: f32) -> f32 {
-    let x = dx / scale - pose.x * 5.0;
-    x - 9.0 * x.signum()
 }
 
 /// The colour of a lifelike eye, lit from the upper left, `(x, y)` from its middle. `None` for lit eyes.
@@ -118,9 +111,9 @@ fn iris(style: EyeStyle, (x, y): (f32, f32), pose: Pose) -> Option<Color> {
     Some(mix(color, [255.0; 3], spot(2.0, 2.4, 0.3) * 0.4))
 }
 
-fn blend(light: f32, visor: f32, led: Color, back: [f32; 4]) -> u32 {
-    let front = |i: usize| if i == 0 { 255.0 } else { VISOR[i - 1] + (led[i - 1] - VISOR[i - 1]) * light };
-    (0..4).fold(0, |pixel, i| pixel << 8 | (back[i] + (front(i) - back[i]) * visor + 0.5) as u32)
+fn blend(light: f32, color: Color, back: [f32; 4]) -> u32 {
+    let front = |i: usize| if i == 0 { 255.0 } else { color[i - 1] };
+    (0..4).fold(0, |pixel, i| pixel << 8 | (back[i] + (front(i) - back[i]) * light + 0.5) as u32)
 }
 
 /// How much of a pixel is inside a shape whose edge is `distance` away.
@@ -153,6 +146,7 @@ mod tests {
             pose,
             happy,
             LED,
+            EyeStyle::Pill,
         );
         pixels
     }
@@ -178,10 +172,10 @@ mod tests {
     }
 
     #[test]
-    fn stays_inside_the_visor_and_repaints_cleanly() {
+    fn stays_inside_its_area_and_repaints_cleanly() {
         let looking = Pose { x: 1.0, y: -1.0, lid: 0.0 };
         let mut pixels = picture(looking, 0.0);
-        assert!(pixels[..WIDTH * 3].iter().all(|&p| p == BLACK));
+        assert!(pixels[..WIDTH * 2].iter().all(|&p| p == BLACK));
         paint(
             &mut Canvas { pixels: &mut pixels, width: WIDTH, back: super::BLACK },
             (30.0, 15.0),
@@ -189,6 +183,7 @@ mod tests {
             Pose::default(),
             0.0,
             LED,
+            EyeStyle::Pill,
         );
         assert_eq!(pixels, picture(Pose::default(), 0.0));
     }
@@ -200,7 +195,7 @@ mod tests {
             .map(|(style, ..)| {
                 let mut pixels = vec![BLACK; WIDTH * 30];
                 let mut canvas = Canvas { pixels: &mut pixels, width: WIDTH, back: super::BLACK };
-                paint_as(&mut canvas, (30.0, 15.0), 1.0, Pose::default(), 0.0, LED, *style);
+                paint(&mut canvas, (30.0, 15.0), 1.0, Pose::default(), 0.0, LED, *style);
                 pixels
             })
             .collect();
@@ -219,6 +214,7 @@ mod tests {
             Pose::default(),
             0.0,
             LED,
+            EyeStyle::Pill,
         );
         paint(
             &mut Canvas { pixels: &mut pixels, width: 10, back: super::BLACK },
@@ -227,6 +223,7 @@ mod tests {
             Pose::default(),
             0.0,
             LED,
+            EyeStyle::Pill,
         );
     }
 }
