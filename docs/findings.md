@@ -19,6 +19,12 @@ these come from metadata, constants and strings.
 - A watchdog resets the notch when its state and visuals disagree.
 - Hides for a fullscreen app on the notch's display.
 
+## Eyes
+
+- Optional, with several styles, saved in `eyes.json`.
+- Follow the pointer, blink (sometimes twice), and glance around when idle.
+- Drawn at most every 33 ms; treated as idle after 2500 ms without movement.
+
 ## Activities
 
 Priority order: critical, media, timer, transient, ambient clock, companion.
@@ -33,7 +39,9 @@ aicoding and drop.
 
 ## What WinNotch does differently
 
-- State is a function of time and input, updated by one tick. No animation
-  callbacks, so there is no stuck state for a watchdog to repair.
+- State is a function of time and input. No animation callbacks, so there is no
+  stuck state for a watchdog to repair.
+- Hovering uses Windows mouse events, not a pointer poll.
+- The eyes are our own LED design.
 - Clipboard history stays in memory and skips content marked private.
 - No accounts, licensing, telemetry or network access.
