@@ -4,7 +4,12 @@ use windows::{
     core::{w, Result, PCWSTR},
     Win32::{
         Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND},
-        System::{DataExchange::*, Memory::*, Ole::CF_UNICODETEXT, Threading::Sleep},
+        System::{
+            DataExchange::*,
+            Memory::*,
+            Ole::{CF_BITMAP, CF_HDROP, CF_UNICODETEXT},
+            Threading::Sleep,
+        },
     },
 };
 
@@ -54,6 +59,17 @@ pub fn read(window: HWND) -> Option<String> {
             .take_while(|&unit| unit != 0)
             .collect();
         Some(String::from_utf16_lossy(&units))
+    }
+}
+
+/// A picture was copied: `Some(true)` for a screenshot, which unlike other pictures comes with nothing else.
+pub fn picture() -> Option<bool> {
+    unsafe {
+        IsClipboardFormatAvailable(CF_BITMAP.0.into()).ok()?;
+        if has(w!("ExcludeClipboardContentFromMonitorProcessing")) {
+            return None;
+        }
+        Some(!has(w!("HTML Format")) && IsClipboardFormatAvailable(CF_HDROP.0.into()).is_err())
     }
 }
 
