@@ -11,6 +11,16 @@ Written from scratch. The behaviour was informed by studying an existing notch
 app; see [docs/findings.md](docs/findings.md). No code or artwork from that app
 is used here.
 
+## What it does
+
+- **Eyes:** follow the pointer, blink, and glance around. Can be turned off.
+- **Home:** time and date.
+- **Media:** shows and controls whatever is playing.
+- **Timer:** 1, 5, 10 or 25 minutes, counting down in the closed notch.
+- **Clipboard:** the last 20 texts you copied, in memory only. Skips anything a
+  password manager marks as private.
+- Hides when another app is fullscreen.
+
 ## Run
 
 Needs Windows 10 or later, Rust, and the Visual Studio C++ build tools.
