@@ -1,0 +1,202 @@
+//! What the open notch contains, as a flat list the renderer draws and clicks are matched against.
+
+use crate::media::{Command, Track};
+
+/// Left, top, right, bottom, at 100% scale.
+pub type Area = (f32, f32, f32, f32);
+
+pub const WIDTH: f32 = 440.0;
+pub const HEIGHT: f32 = 240.0;
+pub const ROWS: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tab {
+    Home,
+    Media,
+    Timer,
+    Clipboard,
+}
+
+const TABS: [(Tab, &str); 4] =
+    [(Tab::Home, "\u{E80F}"), (Tab::Media, icon::MEDIA), (Tab::Timer, icon::TIMER), (Tab::Clipboard, icon::COPY)];
+
+/// Glyphs in the Segoe MDL2 Assets font.
+pub mod icon {
+    pub const MEDIA: &str = "\u{E8D6}";
+    pub const TIMER: &str = "\u{E916}";
+    pub const COPY: &str = "\u{E8C8}";
+    pub const PREVIOUS: &str = "\u{E892}";
+    pub const PLAY: &str = "\u{E768}";
+    pub const PAUSE: &str = "\u{E769}";
+    pub const NEXT: &str = "\u{E893}";
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    Open(Tab),
+    StartTimer(u64),
+    CancelTimer,
+    Copy(usize),
+    ClearClipboard,
+    Media(Command),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Look {
+    Heading,
+    Body,
+    Muted,
+    Button,
+    Icon,
+    /// The icon of the tab being shown.
+    IconOn,
+    Row,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub area: Area,
+    pub look: Look,
+    pub text: String,
+    pub action: Option<Action>,
+}
+
+pub struct View<'a> {
+    pub tab: Tab,
+    pub eyes: bool,
+    pub time: &'a str,
+    pub date: &'a str,
+    pub track: Option<&'a Track>,
+    pub countdown: &'a str,
+    pub clips: &'a [String],
+    /// Index of the first clip shown.
+    pub scroll: usize,
+}
+
+pub fn items(view: &View) -> Vec<Item> {
+    let mut list = Vec::new();
+    for (area, (tab, icon)) in row(TABS.len(), 36.0, 8.0, 30.0).zip(TABS) {
+        let look = if tab == view.tab { Look::IconOn } else { Look::Icon };
+        list.push(button(area, look, icon, Action::Open(tab)));
+    }
+    match view.tab {
+        Tab::Home => {
+            let top = if view.eyes { 144.0 } else { 90.0 };
+            list.push(label(top, 48.0, Look::Heading, view.time));
+            list.push(label(top + 48.0, 26.0, Look::Muted, view.date));
+        }
+        Tab::Media => match view.track {
+            None => list.push(label(110.0, 40.0, Look::Muted, "Nothing playing")),
+            Some(track) => {
+                list.push(label(74.0, 30.0, Look::Body, &track.title));
+                list.push(label(104.0, 24.0, Look::Muted, &track.artist));
+                let toggle = if track.playing { icon::PAUSE } else { icon::PLAY };
+                let buttons =
+                    [(icon::PREVIOUS, Command::Previous), (toggle, Command::PlayPause), (icon::NEXT, Command::Next)];
+                for (area, (icon, command)) in row(3, 48.0, 146.0, 40.0).zip(buttons) {
+                    list.push(button(area, Look::Icon, icon, Action::Media(command)));
+                }
+            }
+        },
+        Tab::Timer => {
+            list.push(label(72.0, 60.0, Look::Heading, view.countdown));
+            for (area, minutes) in row(5, 70.0, 152.0, 34.0).zip([1, 5, 10, 25]) {
+                list.push(button(area, Look::Button, &format!("{minutes} min"), Action::StartTimer(minutes)));
+            }
+            if let Some(area) = row(5, 70.0, 152.0, 34.0).last() {
+                list.push(button(area, Look::Button, "Cancel", Action::CancelTimer));
+            }
+        }
+        Tab::Clipboard if view.clips.is_empty() => {
+            list.push(label(110.0, 40.0, Look::Muted, "Text you copy shows up here"));
+        }
+        Tab::Clipboard => {
+            for (row, (index, text)) in view.clips.iter().enumerate().skip(view.scroll).take(ROWS).enumerate() {
+                let top = 48.0 + row as f32 * 36.0;
+                // Only the start is ever visible.
+                let line: String =
+                    text.split_whitespace().flat_map(|word| [word, " "]).flat_map(str::chars).take(80).collect();
+                list.push(button(
+                    (16.0, top, WIDTH - 16.0, top + 32.0),
+                    Look::Row,
+                    line.trim_end(),
+                    Action::Copy(index),
+                ));
+            }
+            list.push(button(
+                (WIDTH - 86.0, 196.0, WIDTH - 16.0, 226.0),
+                Look::Button,
+                "Clear",
+                Action::ClearClipboard,
+            ));
+        }
+    }
+    list
+}
+
+/// Index of the clickable item at this point.
+pub fn hit(items: &[Item], (x, y): (f32, f32)) -> Option<usize> {
+    items.iter().position(|item| {
+        let (left, top, right, bottom) = item.area;
+        item.action.is_some() && x >= left && x < right && y >= top && y < bottom
+    })
+}
+
+/// Evenly spaced areas, centred.
+fn row(count: usize, width: f32, top: f32, height: f32) -> impl Iterator<Item = Area> {
+    const GAP: f32 = 6.0;
+    let start = (WIDTH - count as f32 * (width + GAP) + GAP) / 2.0;
+    (0..count).map(move |i| {
+        let left = start + i as f32 * (width + GAP);
+        (left, top, left + width, top + height)
+    })
+}
+
+fn label(top: f32, height: f32, look: Look, text: &str) -> Item {
+    Item { area: (20.0, top, WIDTH - 20.0, top + height), look, text: text.into(), action: None }
+}
+
+fn button(area: Area, look: Look, text: &str, action: Action) -> Item {
+    Item { area, look, text: text.into(), action: Some(action) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view<'a>(tab: Tab, clips: &'a [String], track: Option<&'a Track>) -> View<'a> {
+        View { tab, eyes: true, time: "1:00", date: "today", track, countdown: "0:00", clips, scroll: 0 }
+    }
+
+    #[test]
+    fn everything_fits_and_no_two_buttons_overlap() {
+        let clips: Vec<String> = (0..20).map(|i| format!("clip {i}")).collect();
+        let track = Track { title: "t".into(), artist: "a".into(), playing: true };
+        for (tab, _) in TABS {
+            let items = items(&view(tab, &clips, Some(&track)));
+            let buttons: Vec<Area> = items.iter().filter(|i| i.action.is_some()).map(|i| i.area).collect();
+            for (n, a) in buttons.iter().enumerate() {
+                assert!(a.0 >= 0.0 && a.1 >= 0.0 && a.2 <= WIDTH && a.3 <= HEIGHT, "{tab:?} {a:?}");
+                for b in &buttons[n + 1..] {
+                    assert!(a.2 <= b.0 || b.2 <= a.0 || a.3 <= b.1 || b.3 <= a.1, "{tab:?} {a:?} {b:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scrolled_rows_copy_the_clip_they_show() {
+        let clips: Vec<String> = (0..20).map(|i| format!("clip {i}")).collect();
+        let mut view = view(Tab::Clipboard, &clips, None);
+        view.scroll = 7;
+        let items = items(&view);
+        let first = &items[hit(&items, (100.0, 60.0)).unwrap()];
+        assert_eq!((first.text.as_str(), first.action), ("clip 7", Some(Action::Copy(7))));
+    }
+
+    #[test]
+    fn labels_are_not_clickable() {
+        let items = items(&view(Tab::Home, &[], None));
+        assert_eq!(hit(&items, (WIDTH / 2.0, 170.0)), None);
+    }
+}
