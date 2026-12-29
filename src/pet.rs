@@ -43,6 +43,15 @@ pub struct Pet {
 
 impl Pet {
     pub fn load(kind: Kind) -> Result<Self> {
+        Self::read(kind, POSES)
+    }
+
+    /// Only looking straight ahead, for a small picture.
+    pub fn portrait(kind: Kind) -> Result<Self> {
+        Self::read(kind, 1)
+    }
+
+    fn read(kind: Kind, poses: usize) -> Result<Self> {
         let picture: &[u8] = match kind {
             Kind::Bear => include_bytes!("pets/bear.png"),
             Kind::Cat => include_bytes!("pets/cat.png"),
@@ -61,10 +70,14 @@ impl Pet {
             let source = WICConvertBitmapSource(&GUID_WICPixelFormat32bppPBGRA, &source)?;
             let (mut row, mut height) = (0, 0);
             source.GetSize(&mut row, &mut height)?;
+            let width = row / POSES as u32;
+            let first = if poses == 1 { OPEN as u32 / 2 * width } else { 0 };
+            let row = width * poses as u32;
+            let area = WICRect { X: first as i32, Y: 0, Width: row as i32, Height: height as i32 };
             let mut bytes = vec![0; (row * height * 4) as usize];
-            source.CopyPixels(std::ptr::null(), row * 4, &mut bytes)?;
+            source.CopyPixels(&area, row * 4, &mut bytes)?;
             let pixels = bytes.as_chunks::<4>().0.iter().map(|bytes| u32::from_le_bytes(*bytes)).collect();
-            Ok(Self { kind, pixels, row: row as usize, width: row as usize / POSES, height: height as usize })
+            Ok(Self { kind, pixels, row: row as usize, width: width as usize, height: height as usize })
         }
     }
 
@@ -85,14 +98,16 @@ impl Pet {
         let (left, top) = (middle - across * scale, y - HALF.1 * scale);
         // How many pixels of the picture go into one on screen.
         let step = self.height as f32 / (HALF.1 * 2.0 * scale);
-        let first = self.width * pick(pose, mood);
+        let first = if self.row == self.width { 0 } else { self.width * pick(pose, mood) };
 
+        // A portrait leaves what is around it alone.
+        let half = if self.row == self.width { across } else { HALF.0 };
         let span = |from: f32, size: f32, limit: usize| {
             (from.floor().max(0.0) as usize)..((from + size).ceil().max(0.0) as usize).min(limit)
         };
         for row in span(y - HALF.1 * scale, HALF.1 * 2.0 * scale, height) {
             let rows = part(row as f32 - top, step, self.height);
-            for column in span(x - HALF.0 * scale, HALF.0 * 2.0 * scale, canvas.width) {
+            for column in span(x - half * scale, half * 2.0 * scale, canvas.width) {
                 let columns = part(column as f32 - left, step, self.width);
                 let mut sum = [0; 4];
                 for line in rows.clone() {
